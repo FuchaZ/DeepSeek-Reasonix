@@ -9,6 +9,7 @@ import (
 	"reasonix/internal/contract/config"
 	"reasonix/internal/contract/tool"
 	"reasonix/internal/state/peermail"
+	"reasonix/internal/state/sessionstore"
 )
 
 // Each is an identity the dispatch tool reports; none is matched by its words.
@@ -27,12 +28,27 @@ var (
 	ErrDispatchLimit          = errors.New("this session already has as many dispatched sessions open as your ceiling allows (peers.max_dispatched_sessions)")
 )
 
+// DispatchFailure pairs the dispatch sentinel with the cause that explains it:
+// errors.Is still finds the identity, and the person's card reads the cause.
+type DispatchFailure struct{ Cause error }
+
+func (e *DispatchFailure) Error() string         { return ErrDispatchFailed.Error() + ": " + e.Cause.Error() }
+func (e *DispatchFailure) Unwrap() error         { return ErrDispatchFailed }
+func (e *DispatchFailure) RefusalDetail() string { return e.Cause.Error() }
+
+// NewDispatchFailure wraps the cause a dispatch could not open its session.
+func NewDispatchFailure(cause error) error { return &DispatchFailure{Cause: cause} }
+
 // DispatchResult is what a dispatch hands back: where the task went.
 type DispatchResult struct {
 	Project string
 	Key     string
 	ID      string
 	Role    string
+	// Composition names the receiving session's preset when it was rebased.
+	Composition string
+	// CompositionRebased says the receiving session runs the target's default preset.
+	CompositionRebased bool
 }
 
 // ProjectDispatcher opens, or reuses, a session in another project of the user
@@ -127,6 +143,27 @@ func (c *Controller) MarkOpenedByDispatch(parent string, secret []byte, depth in
 	defer d.mu.Unlock()
 	d.opened, d.depth = true, depth
 	d.rememberPairLocked(parent, secret, true)
+}
+
+// restoreDispatchOrigin gives a reopened session back the depth it was opened
+// at. Pairing secrets are memory-only, so only the ceiling is restored; a live
+// replacement has already carried its state and is left alone.
+func (c *Controller) restoreDispatchOrigin(path string) {
+	if path == "" {
+		return
+	}
+	state := c.dispatch.sessionState()
+	state.mu.Lock()
+	opened := state.opened
+	state.mu.Unlock()
+	if opened {
+		return
+	}
+	meta, ok, err := sessionstore.LoadBranchMeta(path)
+	if err != nil || !ok || meta.DispatchDepth <= 0 {
+		return
+	}
+	c.MarkOpenedByDispatch(meta.DispatchOpener, nil, meta.DispatchDepth)
 }
 
 // OpenedByDispatch reports whether MarkOpenedByDispatch was called.
@@ -269,7 +306,7 @@ func (d peerDirectory) DispatchToProject(ctx context.Context, project, text, rol
 	if err != nil {
 		return tool.DispatchReceipt{}, fmtPeerError(err)
 	}
-	return tool.DispatchReceipt{Project: r.Project, Key: r.Key, ID: r.ID, Role: r.Role}, nil
+	return tool.DispatchReceipt{Project: r.Project, Key: r.Key, ID: r.ID, Role: r.Role, Composition: r.Composition, CompositionRebased: r.CompositionRebased}, nil
 }
 
 // RefreshPeers reads this session's spool now rather than at the next tick, so

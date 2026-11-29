@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -152,6 +153,9 @@ func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, project, text, role
 	}
 	target := h.runtimeByID(h.dispatch.get(from.ID, root, role))
 	var secret []byte
+	// A reused pane in another project also runs that project's preset; the
+	// note must reach the model on the second task, not only the first.
+	rebased := !sameFolder(root, sender.WorkspaceRoot())
 	if target == nil {
 		if sender.TrustOfWorkspace(root) == config.WorkspaceTrustDeclined {
 			return control.DispatchResult{}, projectError(control.ErrDispatchUntrusted, root)
@@ -161,9 +165,9 @@ func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, project, text, role
 			return control.DispatchResult{}, control.ErrDispatchLimit
 		}
 		if secret, err = newPairSecret(); err != nil {
-			return control.DispatchResult{}, fmt.Errorf("%w: %w", control.ErrDispatchFailed, err)
+			return control.DispatchResult{}, control.NewDispatchFailure(err)
 		}
-		if target, err = h.openDispatchSession(ctx, from, sender, root, role, secret); err != nil {
+		if target, rebased, err = h.openDispatchSession(ctx, from, sender, root, role, secret); err != nil {
 			return control.DispatchResult{}, err
 		}
 	}
@@ -173,7 +177,7 @@ func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, project, text, role
 	}
 	key := targetCtrl.PeerKey()
 	if key == "" {
-		return control.DispatchResult{}, fmt.Errorf("%w: the new session did not publish itself", control.ErrDispatchFailed)
+		return control.DispatchResult{}, control.NewDispatchFailure(errors.New("the new session did not publish itself"))
 	}
 	sender.NoteDispatchedSession(key, secret, role)
 	receipt, err := sender.SendPeerMessage(key, text)
@@ -185,7 +189,13 @@ func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, project, text, role
 	if tp := targetCtrl.SessionPath(); tp != "" {
 		h.dispatch.noteThread(sender.SessionPath(), role, tp, key)
 	}
-	return control.DispatchResult{Project: root, Key: key, ID: receipt.ID, Role: role}, nil
+	result := control.DispatchResult{Project: root, Key: key, ID: receipt.ID, Role: role, CompositionRebased: rebased}
+	if rebased {
+		if summary := targetCtrl.CompositionSummary(); summary != nil {
+			result.Composition = summary.Name
+		}
+	}
+	return result, nil
 }
 
 // newPairSecret makes the secret one dispatch pairing signs its messages with.
@@ -196,53 +206,67 @@ func newPairSecret() ([]byte, error) {
 	return secret, err
 }
 
-// openDispatchSession opens a fresh pane in root, or takes back the one an
-// earlier dispatch left waiting for the user's answer about the folder. A folder
-// the user declined is not opened for someone else's task. A project in the
-// user's own list that nobody has decided about is trusted by being named; one
-// that cannot be trusted whole keeps its pane open on the trust card, task unsent.
-func (h *Hub) openDispatchSession(ctx context.Context, from *Runtime, sender *control.Controller, root, role string, secret []byte) (*Runtime, error) {
+// openDispatchSession opens a fresh pane in root, or takes back one an earlier
+// dispatch left waiting for the user's trust answer. A cross-project dispatch
+// runs under the target project's default preset — the sender's composition is
+// bound to its workspace and is not carried. A folder the user declined is
+// never opened for someone else's task; an undecided one is trusted by naming.
+func (h *Hub) openDispatchSession(ctx context.Context, from *Runtime, sender *control.Controller, root, role string, secret []byte) (*Runtime, bool, error) {
 	binding := sender.CompositionBinding()
-	if binding != nil && binding.Workspace != "" && binding.Workspace != root {
-		return nil, fmt.Errorf("%w: %w", control.ErrDispatchFailed, agentcomposition.Unavailable(binding.Version.Definition.ID, "A bound composition cannot dispatch into another workspace."))
+	rebased := !sameFolder(root, sender.WorkspaceRoot())
+	if rebased {
+		binding = nil
 	}
 	open := h.dispatch.open
 	if open == nil {
 		open = h.openBound
 	}
 	grant := sender.DispatchGrant()
+	req := OpenRequest{Root: root, Model: grant.Model}
+	if rebased {
+		req.AgentComposition = "default"
+	}
 	target := h.runtimeByID(h.dispatch.getPending(from.ID, root, role))
 	if target == nil {
 		var err error
-		if target, err = open(ctx, OpenRequest{Root: root, Model: grant.Model}, binding); err != nil {
-			return nil, fmt.Errorf("%w: %w", control.ErrDispatchFailed, err)
+		if target, err = open(ctx, req, binding); err != nil {
+			return nil, rebased, control.NewDispatchFailure(err)
 		}
 	}
 	ctrl, ok := target.Server.Controller().(*control.Controller)
 	if !ok {
 		_ = h.Close(target.ID)
-		return nil, control.ErrDispatchNotLocal
+		return nil, rebased, control.ErrDispatchNotLocal
 	}
 	switch ctrl.WorkspaceTrust() {
 	case config.WorkspaceTrusted:
 	case config.WorkspaceTrustDeclined:
 		_ = h.Close(target.ID)
-		return nil, projectError(control.ErrDispatchUntrusted, root)
+		return nil, rebased, projectError(control.ErrDispatchUntrusted, root)
 	default:
 		if err := ctrl.DecideWorkspaceTrust(config.WorkspaceTrusted); err != nil {
 			h.dispatch.setPending(from.ID, root, role, target.ID)
-			return nil, projectError(control.ErrDispatchAwaitingTrust, root)
+			return nil, rebased, projectError(control.ErrDispatchAwaitingTrust, root)
 		}
 	}
 	ctrl.AdoptSessionGrant(grant)
-	ctrl.MarkOpenedByDispatch(sender.PeerKey(), secret, sender.DispatchDepth()+1)
+	opener := sender.PeerKey()
+	depth := sender.DispatchDepth() + 1
+	ctrl.MarkOpenedByDispatch(opener, secret, depth)
 	ctrl.NotePeerPurpose(role)
-	ctrl.SetFreshSessionPath(sessionstore.NewSessionPath(SessionDirFor(root), "dispatch"))
+	path := sessionstore.NewSessionPath(SessionDirFor(root), "dispatch")
+	ctrl.SetFreshSessionPath(path)
+	if err := sessionstore.UpdateBranchMeta(path, false, func(m *sessionstore.BranchMeta) error {
+		m.DispatchDepth, m.DispatchOpener = depth, opener
+		return nil
+	}); err != nil {
+		slog.Warn("dispatch: could not record the session's dispatch depth", "err", err)
+	}
 	if role != "" {
 		h.nameDispatchPaneAfterRole(ctrl, root, role)
 	}
 	h.dispatch.set(from.ID, root, role, target.ID)
-	return target, nil
+	return target, rebased, nil
 }
 
 // nameDispatchPaneAfterRole writes the role as a dispatched session's title:

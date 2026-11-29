@@ -376,6 +376,24 @@ func TestTheDepthCeilingDecidesHowFarADispatchMayChain(t *testing.T) {
 	}
 }
 
+func TestADispatchedSessionRecordsItsDepthForAReopen(t *testing.T) {
+	f := newDispatchFixture(t, dispatchOn)
+	f.project("billing", true)
+	sender := f.sender(f.project("alpha", true))
+	got, err := sender.DispatchToProject(t.Context(), "billing", "task", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := f.paneOf(got.Key)
+	meta, ok, err := sessionstore.LoadBranchMeta(child.SessionPath())
+	if err != nil || !ok {
+		t.Fatalf("child meta: ok=%v err=%v", ok, err)
+	}
+	if meta.DispatchDepth != 1 || meta.DispatchOpener != sender.PeerKey() {
+		t.Fatalf("meta depth/opener = %d/%q, want 1/%q", meta.DispatchDepth, meta.DispatchOpener, sender.PeerKey())
+	}
+}
+
 func TestTheSessionCeilingBoundsHowManyPanesOneSessionKeepsOpen(t *testing.T) {
 	f := newDispatchFixture(t, dispatchOn)
 	setPeersCeilings(t, 1, 2)

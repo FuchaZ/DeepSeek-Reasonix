@@ -3,6 +3,7 @@ package control
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"reasonix/internal/contract/config"
 	"reasonix/internal/contract/settings"
@@ -39,7 +40,23 @@ func (d peerDirectory) PeerMessageState(id string) (tool.PeerMessageState, bool)
 // the setting whose change would lift it where one would.
 func fmtPeerError(err error) error {
 	code := peerErrorCode(err)
-	return tool.Refusal{Code: code, Message: err.Error(), Remedy: peerRemedy(code)}
+	return tool.Refusal{Code: code, Message: err.Error(), Detail: peerErrorDetail(err, code), Remedy: peerRemedy(code)}
+}
+
+// peerErrorDetail is the cause a {detail} message shows. A typed cause owns it;
+// only the catch-all send failure falls back to its whole sentence, because no
+// sentinel owns a cause there.
+func peerErrorDetail(err error, code string) string {
+	var detail tool.RefusalDetail
+	if errors.As(err, &detail) {
+		if d := strings.TrimSpace(detail.RefusalDetail()); d != "" {
+			return d
+		}
+	}
+	if code == "peer.send_failed" {
+		return strings.TrimSpace(err.Error())
+	}
+	return ""
 }
 
 // peerRemedy points at the switch a refusal names: messages between sessions

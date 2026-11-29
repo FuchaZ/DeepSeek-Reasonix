@@ -43,6 +43,10 @@ type DispatchReceipt struct {
 	Key     string
 	ID      string
 	Role    string
+	// Composition names the receiving session's preset when it was rebased.
+	Composition string
+	// CompositionRebased says the receiving session runs the target's default preset.
+	CompositionRebased bool
 }
 
 // ProjectDispatcher is what the dispatch tool asks of the session that owns it:

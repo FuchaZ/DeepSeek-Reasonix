@@ -6,6 +6,7 @@ import (
 
 	"reasonix/internal/base/testenv"
 	"reasonix/internal/state/peermail"
+	"reasonix/internal/state/sessionstore"
 )
 
 func TestDispatchMigrationPreservesSigningAndReplayState(t *testing.T) {
@@ -39,6 +40,48 @@ func TestDispatchMigrationPreservesSigningAndReplayState(t *testing.T) {
 	next.signDispatch(&second)
 	if first.Seq != 1 || second.Seq != 2 || !peermail.ProofValid(pairSecret, second) {
 		t.Fatalf("signing sequence restarted: first=%d second=%d", first.Seq, second.Seq)
+	}
+}
+
+func TestDispatchDepthIsRestoredFromTheSessionRecord(t *testing.T) {
+	path := filepath.Join(testenv.TempDir(t), "session.jsonl")
+	if err := sessionstore.NewSession("").SaveIfAbsent(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionstore.UpdateBranchMeta(path, false, func(m *sessionstore.BranchMeta) error {
+		m.DispatchDepth, m.DispatchOpener = 2, "parent"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := New(Options{SessionPath: path})
+	t.Cleanup(c.Close)
+	c.AdoptHistory(nil, path)
+	if !c.OpenedByDispatch() || c.DispatchDepth() != 2 {
+		t.Fatalf("restored opened=%v depth=%d, want true and 2", c.OpenedByDispatch(), c.DispatchDepth())
+	}
+}
+
+func TestALiveReplacementKeepsItsDepthOverTheRecord(t *testing.T) {
+	path := filepath.Join(testenv.TempDir(t), "session.jsonl")
+	if err := sessionstore.NewSession("").SaveIfAbsent(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionstore.UpdateBranchMeta(path, false, func(m *sessionstore.BranchMeta) error {
+		m.DispatchDepth = 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	old := New(Options{SessionPath: path})
+	t.Cleanup(old.Close)
+	old.MarkOpenedByDispatch("parent", pairSecret, 2)
+	next := New(Options{SessionPath: path})
+	t.Cleanup(next.Close)
+	next.InheritDispatchSession(old, path)
+	next.AdoptHistory(nil, path)
+	if next.DispatchDepth() != 2 {
+		t.Fatalf("replacement depth = %d, want the live 2 over the recorded 1", next.DispatchDepth())
 	}
 }
 

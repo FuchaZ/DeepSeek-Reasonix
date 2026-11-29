@@ -27,6 +27,25 @@ func TestPeerErrorsKeepTheirIdentityAcrossTheToolBoundary(t *testing.T) {
 	}
 }
 
+func TestAPeerRefusalCarriesTheCauseItsDetailSentenceShows(t *testing.T) {
+	dispatchErr := fmtPeerError(NewDispatchFailure(errors.New("the target folder is gone")))
+	var refusal tool.Refusal
+	if !errors.As(dispatchErr, &refusal) {
+		t.Fatalf("dispatch failure is %T, want tool.Refusal", dispatchErr)
+	}
+	if refusal.Code != "dispatch.failed" || refusal.Detail != "the target folder is gone" {
+		t.Fatalf("refusal = %+v, want dispatch.failed with its cause", refusal)
+	}
+	unknownErr := fmtPeerError(errors.New("spool closed"))
+	var unknown tool.Refusal
+	if !errors.As(unknownErr, &unknown) {
+		t.Fatalf("unknown failure is %T, want tool.Refusal", unknownErr)
+	}
+	if unknown.Code != "peer.send_failed" || unknown.Detail != "spool closed" {
+		t.Fatalf("refusal = %+v, want peer.send_failed with its sentence", unknown)
+	}
+}
+
 func TestTheControllerBindsItselfToThePeerLinkAndAnswersThroughIt(t *testing.T) {
 	peersDir := filepath.Join(testenv.TempDir(t), "peers")
 	link := &tool.PeerLink{}

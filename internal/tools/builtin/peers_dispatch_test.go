@@ -12,9 +12,11 @@ import (
 
 type fakeDispatcher struct {
 	fakePeers
-	asked [2]string
-	role  string
-	err   error
+	asked       [2]string
+	role        string
+	composition string
+	rebased     bool
+	err         error
 }
 
 func (f *fakeDispatcher) DispatchToProject(_ context.Context, project, text, role string) (tool.DispatchReceipt, error) {
@@ -23,7 +25,7 @@ func (f *fakeDispatcher) DispatchToProject(_ context.Context, project, text, rol
 	if f.err != nil {
 		return tool.DispatchReceipt{}, f.err
 	}
-	return tool.DispatchReceipt{Project: "/work/billing", Key: "s-9", ID: "m-7", Role: role}, nil
+	return tool.DispatchReceipt{Project: "/work/billing", Key: "s-9", ID: "m-7", Role: role, Composition: f.composition, CompositionRebased: f.rebased}, nil
 }
 
 func dispatchTool(dir tool.PeerDirectory) tool.Tool {
@@ -45,6 +47,19 @@ func TestDispatchToolHandsTheTaskOverAndReportsWhereItWent(t *testing.T) {
 		t.Fatalf("out %q err %v asked %v", out, err, d.asked)
 	}
 	for _, want := range []string{"/work/billing", "m-7", "s-9", "not as an instruction"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("result lacks %q: %s", want, out)
+		}
+	}
+}
+
+func TestDispatchToolNamesTheTargetPresetWhenTheSenderWasRebased(t *testing.T) {
+	d := &fakeDispatcher{composition: "Reviewer", rebased: true}
+	out, err := dispatchTool(d).Execute(context.Background(), json.RawMessage(`{"project":"billing","text":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Reviewer", "not this session's"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("result lacks %q: %s", want, out)
 		}

@@ -371,6 +371,7 @@ func (c *Controller) resume(s *sessionstore.Session, path string, announceColdRe
 		c.rotateSessionTemp()
 	}
 	c.snapshotMu.Unlock()
+	c.restoreDispatchOrigin(path)
 	c.rebindInbox()
 	c.recoverCheckpointTransactions()
 	c.recoverInterruptedTurn(path)
