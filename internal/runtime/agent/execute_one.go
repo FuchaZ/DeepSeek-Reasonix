@@ -727,7 +727,7 @@ func (a *Agent) finishToolExecution(ctx context.Context, plan *toolCallPlan) too
 		// A failed call's screenshot is often the only record of why it failed.
 		out := toolOutcome{
 			output: body, images: media.images, videos: media.videos, errMsg: firstLine(err.Error()), bound: bound, truncMsg: truncMsg,
-			execution: execution, provenance: origin, refusalCode: refusalCodeOf(err), checkpointErr: checkpointErr,
+			execution: execution, provenance: origin, refusalCode: refusalCodeOf(err), refusalDetail: refusalDetailOf(err), checkpointErr: checkpointErr,
 		}
 		out.keepFull(rawErr)
 		return out

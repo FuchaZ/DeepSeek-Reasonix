@@ -79,7 +79,9 @@ type toolOutcome struct {
 	checkpointErr error
 	// refusalCode is the identity of a host refusal, carried beside the words
 	// rather than recovered from them. Empty when the call was not refused.
-	refusalCode    string
+	refusalCode string
+	// refusalDetail is the cause behind a {detail} sentence, from the producer.
+	refusalDetail  string
 	workspaceLease *event.WorkspaceLease
 	bound          event.OutputBound
 	truncMsg       string
@@ -334,7 +336,7 @@ func (a *Agent) executeBatch(ctx context.Context, turn *turnRuntime, calls []pro
 			ResolvedName:          c.ResolvedName,
 			CapabilityID:          c.CapabilityID,
 			Output:                o.output, Images: o.images, Videos: shownVideos(o.videos, a.nativeVideoModel()),
-			Err: o.errMsg, RefusalCode: o.refusalCode, WorkspaceLease: o.workspaceLease,
+			Err: o.errMsg, RefusalCode: o.refusalCode, RefusalDetail: o.refusalDetail, WorkspaceLease: o.workspaceLease,
 			ReadOnly:   readOnly,
 			Bound:      o.bound,
 			DurationMs: durations[i],
@@ -610,6 +612,16 @@ func refusalCodeOf(err error) string {
 	var identity tool.RefusalIdentity
 	if errors.As(err, &identity) {
 		return identity.RefusalCode()
+	}
+	return ""
+}
+
+// refusalDetailOf is the cause a refusal's {detail} sentence shows, when the
+// producer that refused carried one.
+func refusalDetailOf(err error) string {
+	var detail tool.RefusalDetail
+	if errors.As(err, &detail) {
+		return detail.RefusalDetail()
 	}
 	return ""
 }

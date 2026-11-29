@@ -129,6 +129,8 @@ export interface Tool {
   err?: string;
   // The host's dotted identity for a refusal. err is only its wording.
   refusalCode?: string;
+  // The cause behind a {detail} sentence, when the refusal carries one.
+  refusalDetail?: string;
   workspaceLease?: WorkspaceLease;
   // outputDiff marks a shell result whose whole output is a unified diff, so the
   // transcript renders it as a diff instead of flat text.

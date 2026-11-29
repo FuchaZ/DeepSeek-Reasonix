@@ -43,6 +43,9 @@ export interface HistoryMessage {
   toolFailed?: boolean;
   deliveries?: import("./workspace").DeliveredFile[];
   toolRefusalCode?: string;
+  // The cause behind a {detail} sentence, so a rebuilt card reads it as the
+  // live one did.
+  toolRefusalDetail?: string;
   // outputDiff marks a rebuilt shell result whose whole output is a unified
   // diff, re-derived by the host so a reopened transcript renders it as one.
   outputDiff?: boolean;

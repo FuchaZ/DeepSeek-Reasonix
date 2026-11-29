@@ -463,7 +463,9 @@ type Tool struct {
 	// RefusalCode is the host's dotted identity for a refusal. Err is only its
 	// wording, and a reader that has to tell one refusal from another cannot
 	// use a sentence.
-	RefusalCode    string          `json:"refusalCode,omitempty"`
+	RefusalCode string `json:"refusalCode,omitempty"`
+	// RefusalDetail is the cause a {detail} sentence shows, empty when none.
+	RefusalDetail  string          `json:"refusalDetail,omitempty"`
 	WorkspaceLease *WorkspaceLease `json:"workspaceLease,omitempty"`
 	// OutputDiff marks a shell result whose whole output is a unified diff, so a
 	// frontend renders it as a diff. Set only when [agent].embedded_diff_detection

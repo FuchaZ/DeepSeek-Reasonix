@@ -16,6 +16,21 @@ const BLOCKED = [
   "batch.check_after_stopped_call",
 ];
 
+it("fills a refusal's detail slot from the host's cause", () => {
+  localStorage.setItem(STORAGE, "zh");
+  boot();
+  const tool = {
+    name: "dispatch_to_project",
+    args: {},
+    err: "raw English wording",
+    refusalCode: "dispatch.failed",
+    refusalDetail: "目标项目不可用",
+  } as unknown as Tool;
+  const reason = toolRefusalReason(tool);
+  expect(reason).toContain("目标项目不可用");
+  expect(reason).not.toContain("{detail}");
+});
+
 describe("calls the host stops before they run", () => {
   for (const language of ["zh", "en"]) {
     it(`are worded in ${language}, and the card shows that instead of the English line`, () => {

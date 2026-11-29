@@ -73,7 +73,9 @@ type historyMessage struct {
 	// rebuilt card has only the words, which a tool's own output can imitate.
 	ToolFailed      bool   `json:"toolFailed,omitempty"`
 	ToolRefusalCode string `json:"toolRefusalCode,omitempty"`
-	ToolName        string `json:"toolName,omitempty"`
+	// ToolRefusalDetail is the cause behind a {detail} sentence.
+	ToolRefusalDetail string `json:"toolRefusalDetail,omitempty"`
+	ToolName          string `json:"toolName,omitempty"`
 	// ToolImages are the pictures a tool result showed, as data URLs. Without
 	// them a reopened view_image card can only say a picture was seen.
 	ToolImages []string `json:"toolImages,omitempty"`
@@ -162,6 +164,7 @@ func historyMessageWindow(msgs []provider.Message, attachments func(string) []ev
 			if m.ToolFailure != nil {
 				hm.ToolFailed = true
 				hm.ToolRefusalCode = m.ToolFailure.RefusalCode
+				hm.ToolRefusalDetail = m.ToolFailure.Detail
 			}
 		}
 		out = append(out, hm)

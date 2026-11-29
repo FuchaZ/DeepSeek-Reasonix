@@ -25,7 +25,8 @@ export function toolFailureLabel(tool: Tool): string {
 // What the host's refusal code means, in the reader's language; empty when the
 // code has no wording here and the kernel's own sentence is all there is.
 export function toolRefusalReason(tool: Tool): string {
-  const reason = tool.refusalCode ? say({ code: tool.refusalCode }, "") : "";
+  const params = tool.refusalDetail ? { detail: tool.refusalDetail } : undefined;
+  const reason = tool.refusalCode ? say({ code: tool.refusalCode, params }, "") : "";
   return tool.workspaceLease ? [reason, workspaceLeaseDetail(tool.workspaceLease)].filter(Boolean).join(" · ") : reason;
 }
 

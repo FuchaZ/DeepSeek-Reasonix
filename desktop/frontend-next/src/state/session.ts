@@ -786,7 +786,7 @@ export function fromHistory(msgs: HistoryMessage[], options: { snapshot?: string
             output: m.content,
             deliveries: m.deliveries,
             ...(m.toolImages?.length ? { images: m.toolImages } : {}), ...(m.outputDiff ? { outputDiff: true } : {}),
-            ...(m.toolFailed ? { err: m.content, refusalCode: m.toolRefusalCode } : {}),
+            ...(m.toolFailed ? { err: m.content, refusalCode: m.toolRefusalCode, refusalDetail: m.toolRefusalDetail } : {}),
           }),
         };
       }

@@ -540,7 +540,7 @@ func (a *Agent) handleToolRound(ctx context.Context, state *turnRuntime, step in
 		}
 		if i < len(batch.outcomes) {
 			if o := batch.outcomes[i]; o.errMsg != "" || o.blocked || o.refusalCode != "" {
-				msg.ToolFailure = &provider.ToolFailure{RefusalCode: o.refusalCode, Blocked: o.blocked}
+				msg.ToolFailure = &provider.ToolFailure{RefusalCode: o.refusalCode, Detail: o.refusalDetail, Blocked: o.blocked}
 			}
 		}
 		a.sess.conversation.Add(msg)

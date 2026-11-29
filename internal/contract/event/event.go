@@ -270,9 +270,11 @@ type Tool struct {
 	Images []string
 	// Videos are video files the call handed to the model to watch natively. A
 	// window shows the file and where it went; the bytes never ride an event.
-	Videos         []VideoShown
-	Err            string // ToolResult: non-empty when the call failed or was blocked
-	RefusalCode    string // ToolResult: dotted identity of a host refusal; Err is only its wording
+	Videos      []VideoShown
+	Err         string // ToolResult: non-empty when the call failed or was blocked
+	RefusalCode string // ToolResult: dotted identity of a host refusal; Err is only its wording
+	// RefusalDetail is the cause a {detail} sentence shows, empty when none.
+	RefusalDetail  string
 	WorkspaceLease *WorkspaceLease
 	// OutputDiff marks a ToolResult whose whole output is a unified diff (e.g. a
 	// shell running `git diff`), set only when [agent].embedded_diff_detection is

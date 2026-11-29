@@ -9,6 +9,13 @@ type RefusalIdentity interface {
 	RefusalCode() string
 }
 
+// RefusalDetail is the cause behind a refusal whose user-facing sentence leaves
+// a slot for it. The producer owns the cause, so no reader cuts it out of the
+// refusal's wording.
+type RefusalDetail interface {
+	RefusalDetail() string
+}
+
 // Refusal is one host refusal. Code is the identity and the only thing a reader
 // may classify on; Message is presentation and may be reworded or translated
 // without changing what the refusal means. Whoever first knows why the call
@@ -17,9 +24,13 @@ type RefusalIdentity interface {
 type Refusal struct {
 	Code    string
 	Message string
+	// Detail is the cause a {detail} message slot shows; empty when none.
+	Detail string
 	// Remedy, when set, is the setting whose change would lift this refusal.
 	Remedy *Remedy
 }
+
+func (r Refusal) RefusalDetail() string { return r.Detail }
 
 // Error lets one value serve both refusal paths a contextual tool has: the
 // availability gate that gets asked, and the Execute that fails closed on a

@@ -12,6 +12,7 @@ func toWireTool(t event.Tool) *Tool {
 		ResolvedName:          t.ResolvedName, CapabilityID: t.CapabilityID,
 		Deliveries: t.Deliveries,
 		Output:     t.Output, Images: t.Images, Videos: toWireVideos(t.Videos), Err: t.Err, RefusalCode: t.RefusalCode,
+		RefusalDetail:  t.RefusalDetail,
 		WorkspaceLease: toWireWorkspaceLease(t.WorkspaceLease),
 		OutputDiff:     t.OutputDiff,
 		ReadOnly:       t.ReadOnly, Truncated: t.Bound.Lossy(),

@@ -17,9 +17,10 @@ func rootMissingOutcome(t tool.Tool, args []byte) (toolOutcome, bool) {
 		return toolOutcome{}, false
 	}
 	return toolOutcome{
-		output:      err.Error(),
-		blocked:     true,
-		errMsg:      firstLine(err.Error()),
-		refusalCode: refusalCodeOf(err),
+		output:        err.Error(),
+		blocked:       true,
+		errMsg:        firstLine(err.Error()),
+		refusalCode:   refusalCodeOf(err),
+		refusalDetail: refusalDetailOf(err),
 	}, true
 }

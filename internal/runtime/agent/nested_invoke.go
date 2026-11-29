@@ -34,7 +34,7 @@ func (n *nestedInvoker) Invoke(ctx context.Context, name string, args json.RawMe
 	elapsed := time.Since(started).Milliseconds()
 	resultEvent := event.Tool{
 		ID: call.ID, Name: name, Args: call.ExecutionArguments(), ArgumentNormalization: call.ArgumentNormalization, Output: out.output, Err: out.errMsg,
-		RefusalCode: out.refusalCode, Bound: out.bound, DurationMs: elapsed,
+		RefusalCode: out.refusalCode, RefusalDetail: out.refusalDetail, Bound: out.bound, DurationMs: elapsed,
 		WorkspaceLease: out.workspaceLease,
 		StartedAt:      started.UnixMilli(), EndedAt: started.UnixMilli() + elapsed, Issuer: event.IssuedByModel,
 		Executed: out.executed,

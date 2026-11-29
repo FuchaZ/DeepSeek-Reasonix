@@ -8,7 +8,9 @@ package provider
 // Shell calls also carry ToolExecution; every other tool has only this.
 type ToolFailure struct {
 	RefusalCode string `json:"refusalCode,omitempty"`
-	Blocked     bool   `json:"blocked,omitempty"`
+	// Detail is the cause behind a {detail} sentence; it stays local like the code.
+	Detail  string `json:"detail,omitempty"`
+	Blocked bool   `json:"blocked,omitempty"`
 }
 
 // ToolExecution is host-local shell metadata mirrored from tool.ShellExecution.
