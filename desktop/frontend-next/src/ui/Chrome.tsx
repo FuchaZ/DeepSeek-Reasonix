@@ -30,6 +30,8 @@ interface Props {
   // True when the focused pane works in the app's own folder — a task, whose
   // crumb names no project and shows the session title alone.
   task?: boolean;
+  // The name the user gave the focused pane's project; the folder's own is the fallback.
+  projectName?: string;
   // Null while the window has no pane: the chrome still draws, and the few
   // controls that need a session simply do nothing until one is focused.
   port: AgentPort | null;
@@ -54,9 +56,9 @@ interface Props {
   browser?: boolean;
 }
 
-export function Chrome({ port, status, workspace: ws, title, steer, host, task = false, theme, onTheme, onFind, view, rows, onView, hub, onError, rail = false, navShown = false, browser = false }: Props) {
+export function Chrome({ port, status, workspace: ws, title, steer, host, task = false, projectName, theme, onTheme, onFind, view, rows, onView, hub, onError, rail = false, navShown = false, browser = false }: Props) {
   const root = status?.workspaceRoot || status?.cwd || "";
-  const project = root ? base(root) : "—";
+  const project = projectName || (root ? base(root) : "—");
   // The folder mark opens the project itself. Only a shell that can enter a
   // folder offers it, and only once a pane names where that folder is; a
   // pane driven from another machine names a path this shell cannot enter,

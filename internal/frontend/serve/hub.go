@@ -504,6 +504,7 @@ func (rt *Runtime) view() RuntimeView {
 		Base:             runtimePrefix + rt.ID,
 		Root:             ctrl.WorkspaceRoot(),
 		Name:             fileutil.RootName(ctrl.WorkspaceRoot()),
+		DisplayName:      workspaceDisplayName(ctrl.WorkspaceRoot()),
 		SessionPath:      ctrl.SessionPath(),
 		ReadOnly:         !rt.writable(),
 	}

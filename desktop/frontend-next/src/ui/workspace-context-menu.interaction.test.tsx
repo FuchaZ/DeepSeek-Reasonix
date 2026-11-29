@@ -17,16 +17,17 @@ function draw(over: Partial<TreeWorkspace> = {}, sessions: Record<string, TreeSe
   const revealWorkspace = vi.fn().mockResolvedValue(undefined);
   const moveWorkspace = vi.fn().mockResolvedValue(undefined);
   const removeWorkspace = vi.fn().mockResolvedValue(undefined);
+  const setWorkspaceDisplayName = vi.fn().mockResolvedValue(undefined);
   const reload = vi.fn().mockResolvedValue(undefined);
   const onFold = vi.fn();
   const onOpen = vi.fn().mockResolvedValue(undefined);
   const onError = vi.fn();
-  render(<Workspaces hub={{ revealWorkspace, moveWorkspace, removeWorkspace, openWithTargets: async () => [] } as never} tree={tree} treeRead
+  render(<Workspaces hub={{ revealWorkspace, moveWorkspace, removeWorkspace, setWorkspaceDisplayName, openWithTargets: async () => [] } as never} tree={tree} treeRead
     runtimes={[]} active="" folded={new Set()} onFold={onFold} reload={reload} onOpen={onOpen}
     onFocus={() => {}} onClose={async () => {}} liveIds={() => []} runs={{}} onRename={() => {}}
     onError={onError} adder={{ add: () => {}, close: () => {}, at: null } as never} />);
   const row = (name: string) => screen.getByText(name, { selector: ".wsname" }).closest<HTMLElement>('[role="treeitem"]')!;
-  return { row, revealWorkspace, moveWorkspace, removeWorkspace, reload, onFold, onOpen, onError };
+  return { row, revealWorkspace, moveWorkspace, removeWorkspace, setWorkspaceDisplayName, reload, onFold, onOpen, onError };
 }
 
 it("opens the existing project menu from a right click without folding or opening a session", () => {
@@ -124,6 +125,19 @@ it("offers no batch entry for a project with nothing to pick", () => {
   fireEvent.contextMenu(pane.row("a"));
   expect((screen.getByRole("menuitem", { name: /批量管理/ }) as HTMLButtonElement).disabled).toBe(true);
   expect(document.querySelector(".session-batch")).toBeNull();
+});
+
+it("saves the name typed into the rename card and reloads the tree", async () => {
+  const { row, setWorkspaceDisplayName, reload } = draw();
+  fireEvent.contextMenu(row("b"));
+  await userEvent.click(screen.getByRole("menuitem", { name: "重命名项目" }));
+  const field = screen.getByRole("textbox", { name: "项目名称" });
+  await userEvent.clear(field);
+  await userEvent.type(field, "外设驱动");
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(setWorkspaceDisplayName).toHaveBeenCalledExactlyOnceWith("/b", "外设驱动"));
+  expect(reload).toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: "重命名项目" })).toBeNull();
 });
 
 it("opens the rename card in the body, positioned, rather than inside the clipping sidebar", async () => {

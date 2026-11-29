@@ -25,6 +25,8 @@ export interface RuntimeView {
   base: string;
   root: string;
   name: string;
+  // The name the user gave the project; `name` stays the folder's own.
+  displayName?: string;
   sessionPath?: string;
   // Set only on a pane whose kernel runs on another machine, naming it. Absence
   // is what marks a pane as this machine's own, so the common case stays plain.
@@ -107,6 +109,8 @@ export interface OpenWithTarget {
 }
 
 export interface TreeWorkspace {
+  // The name the user gave the project in the sidebar; the port reads a
+  // project by it, falling back to the folder's own name.
   displayName?: string;
   pinned?: boolean;
 	listingState?: "discovering" | "indexing" | "ready" | "degraded";
@@ -144,6 +148,12 @@ export interface TreeWorkspace {
 
 export function workspaceContains(workspace: TreeWorkspace, root: string | undefined): boolean {
   return root !== undefined && (workspace.root === root || !!workspace.workspaceRoots?.includes(root));
+}
+
+/** A project reads by the name the user gave it; the folder's own name is the
+ *  fallback. Mapping it here keeps every label on one answer. */
+function readByDisplayName(rows: TreeWorkspace[]): TreeWorkspace[] {
+  return rows.map((row) => (row.displayName ? { ...row, name: row.displayName } : row));
 }
 
 // The sessions a tree request counts, independently of its ordering.
@@ -411,7 +421,7 @@ export class SseHub implements HubPort {
 
   tree(window?: TreeWindow) {
     const query = treeQuery(window);
-    return this.get<TreeWorkspace[]>("/tree" + query + (query ? "&" : "?") + "progressive=1");
+    return this.get<TreeWorkspace[]>("/tree" + query + (query ? "&" : "?") + "progressive=1").then(readByDisplayName);
   }
 
   dispatchThreads(path: string) {
@@ -545,7 +555,7 @@ export class SseHub implements HubPort {
     const path = `/remotes/${encodeURIComponent(host)}/tree` + treeQuery(window);
     const res = await fetch(path, { credentials: "same-origin" });
     if (!res.ok) await SseHub.fail(path, res);
-    return (await res.json()) as TreeWorkspace[];
+    return readByDisplayName((await res.json()) as TreeWorkspace[]);
   }
 
   probeRemote(host: string) {

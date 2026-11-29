@@ -49,6 +49,23 @@ it("keeps local project moves and host-qualified pin/archive calls on their owni
   } finally { vi.unstubAllGlobals(); }
 });
 
+it("reads a project by the name the user gave it, on both tree owners", async () => {
+  const fetch = vi.fn(async () => jsonAnswer(200, [
+    { root: "/w/raw", name: "raw", displayName: "外设驱动", sessions: [] },
+    { root: "/w/plain", name: "plain", sessions: [] },
+  ]));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const hub = new SseHub();
+    for (const rows of [await hub.tree(), await hub.remoteTree("gpu box")]) {
+      expect(rows[0].name).toBe("外设驱动");
+      expect(rows[0].root).toBe("/w/raw");
+      expect(rows[1].name).toBe("plain");
+      expect(rows[1].displayName).toBeUndefined();
+    }
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("carries the same global recent-page query to local and remote tree owners", async () => {
   const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
   vi.stubGlobal("fetch", fetch);
