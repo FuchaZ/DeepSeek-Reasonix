@@ -1299,3 +1299,6 @@ boot 整包另有 3 条失败，把本轮改动全部 stash 后**以完全相同
   `notes` 地址。
 - 实际 URL：notes 与 `z2.70.1` 资产均 200；`releases/latest/download/versions.json` 在首个
   新流程发布前为 404（预期）。
+- `internal/assembly/boot` 全量 344s：两败，均与本次改动无关——`TestCompositionLinkedExtensionResources`
+  是本机没有创建符号链接的特权（`*os.LinkError`），`TestBuildNoticesMissingAPIKey` 单跑
+  6.5s 通过（测试间干扰）；两者与第 15.4 节记录同因。
