@@ -27,10 +27,13 @@ type sessionPage struct {
 // open stays, because something is driving it. limit bounds the rows built (0
 // is all of them); the counts always cover every row the folder lists.
 func (h *Hub) workspacePage(root, name string, open map[string]string, window treeWindow, limit int) sessionPage {
-	return h.projectPage([]string{root}, name, open, window, limit)
+	return h.projectPage([]string{root}, []string{name}, open, window, limit)
 }
 
-func (h *Hub) projectPage(roots []string, name string, open map[string]string, window treeWindow, limit int) sessionPage {
+// projectPage lists one project's conversations. names are the spellings the
+// sidebar reads the project by — the folder's own and the one the user gave it
+// — so a search naming either keeps every row.
+func (h *Hub) projectPage(roots []string, names []string, open map[string]string, window treeWindow, limit int) sessionPage {
 	status := listingStatusFor(window.progressive)
 	listed := []sessionstore.SessionInfo{}
 	titlesByDir := map[string]titleSnapshot{}
@@ -52,7 +55,9 @@ func (h *Hub) projectPage(roots []string, name string, open map[string]string, w
 	heldBy := openLookup(open)
 	out := make([]treeSession, 0, min(len(listed), max(limit, 0)))
 	var total, archived, remaining, windowed int
-	workspaceNamed := window.query != "" && strings.Contains(strings.ToLower(name), window.query)
+	workspaceNamed := window.query != "" && slices.ContainsFunc(names, func(name string) bool {
+		return strings.Contains(strings.ToLower(name), window.query)
+	})
 	// Lineage root -> the row that copies of it fold into, or -1 when that row
 	// is past the window. The list is newest-first, so the first copy to arrive
 	// is the one still being written.

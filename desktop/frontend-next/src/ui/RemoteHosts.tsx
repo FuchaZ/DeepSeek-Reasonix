@@ -253,7 +253,7 @@ function RemoteHostsView({ hub, hosts, runtimes, active, onOpen, onFocus, reload
                 {loose.map((rt) => <div key={rt.id} className="sessrow ds-row" role="treeitem" aria-level={2}
                     data-action="pane.activate" data-run="running" aria-selected={rt.id === active} data-on={rt.id === active ? "" : undefined}
                     data-live="" onClick={() => onFocus(rt.id)}>
-                    <span className="ds-lead"><i className="pip ds-dot" /></span><span className="sesstitle ds-title" title={rt.name}><span>{rt.name}</span></span>
+                    <span className="ds-lead"><i className="pip ds-dot" /></span><span className="sesstitle ds-title" title={rt.displayName || rt.name}><span>{rt.displayName || rt.name}</span></span>
                   </div>)}
               </Fold>}
             </div>

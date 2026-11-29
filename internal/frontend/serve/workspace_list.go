@@ -67,6 +67,13 @@ func workspaceNames() map[string]string {
 	return list.Names
 }
 
+// workspaceDisplayName answers the name the user gave the project at dir, or "";
+// it reads the list entry the way SetName wrote it.
+func workspaceDisplayName(dir string) string {
+	list, _ := readWorkspaceList(workspacesPath())
+	return list.Names[storedWorkspacePath(&list, dir)]
+}
+
 // workspacePinned reads the pinned paths as a set.
 func workspacePinned() map[string]bool {
 	list, _ := readWorkspaceList(workspacesPath())

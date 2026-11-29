@@ -21,7 +21,7 @@ export function remoteWorkspaces(host: RemoteHost, tree: TreeWorkspace[] | null 
   }
   for (const pane of panes) {
     if (pane.host === host.name && pane.root && !out.some((ws) => workspaceContains(ws, pane.root))) {
-      out.push({ root: pane.root, name: leaf(pane.root), sessions: [] });
+      out.push({ root: pane.root, name: pane.displayName || leaf(pane.root), sessions: [] });
     }
   }
   return out;
@@ -39,7 +39,7 @@ export function remoteProjects(host: RemoteHost, tree: TreeWorkspace[] | null | 
         inScope(session, scope, !!needle, !!held && listedIds([held.id]).length > 0, !!session.pinned, hideLegacy);
     });
     const loose = panes.filter((rt) => workspaceContains(ws, rt.root) && !ws.sessions.some((session) => session.path === rt.sessionPath))
-      .filter((rt) => matches(rt.name) && (scope === "all" || scope === "live" && listedIds([rt.id]).length > 0));
+      .filter((rt) => matches(rt.displayName || rt.name) && (scope === "all" || scope === "live" && listedIds([rt.id]).length > 0));
     if (!sessions.length && !loose.length && !(scope === "all" && projectHit)) return [];
     const pinned = new Set(sessions.filter((session) => session.pinned).map((session) => session.path));
     return [{ workspace: { ...ws, sessions: pinnedFirst(sessions, pinned) }, loose, older: Math.max(0, (ws.total ?? ws.sessions.length) - ws.sessions.length) }];

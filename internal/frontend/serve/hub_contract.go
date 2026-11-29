@@ -14,7 +14,9 @@ type RuntimeView struct {
 	Base             string              `json:"base"`
 	Root             string              `json:"root"`
 	Name             string              `json:"name"`
-	SessionPath      string              `json:"sessionPath,omitempty"`
-	Host             string              `json:"host,omitempty"`
-	ReadOnly         bool                `json:"readOnly,omitempty"`
+	// DisplayName is the name the user gave the project; Name stays the folder's.
+	DisplayName string `json:"displayName,omitempty"`
+	SessionPath string `json:"sessionPath,omitempty"`
+	Host        string `json:"host,omitempty"`
+	ReadOnly    bool   `json:"readOnly,omitempty"`
 }

@@ -2,18 +2,20 @@
 owner: @FuChaZ
 backup: @esengine
 status: active
-reviewed: 2026-11-26
+reviewed: 2026-11-29
 ---
 
-# Studio 会话交接：从图片预览到 2.69.3（第 1–15 节）
+# Studio 会话交接：从图片预览到 2.70.1（第 1–17 节）
 
 **先读这一节。** 文档按轮次累积，早期的节保留当时的判断（包括被推翻的），
-越往后越新。当前状态以第 14、15 节为准：
+越往后越新。当前状态以第 16、17 节为准：
 
-- **已发布**：2.69.3（`z2.69.3` = `ef3952f97` = HEAD）。2.67.1 之后没有单独发布过
-  2.68 与 2.69.x，这一版是手动汇总（第 14.1 节）。
-- **分支**：`studio`，与 `origin/studio` 同步。早期节里提到的
-  `work/studio-session-20261121` 已不存在，那些改动都已进 `studio`。
+- **已发布**：2.70.1（`z2.70.1` = `0d36b21d4`）。2.70.0 的两个回归（全屏工作台遮住
+  左栏、跳转按钮落到视口外）已在 2.70.1 修掉；2.67.1 之后的 2.68 / 2.69.x 汇总见第 14.1 节。
+- **分支**：`studio` 与 `origin/studio` 同步。本轮两个修复在
+  `fix/studio-rename-and-update-source`（PR #1），合并后才能发下一个 z 版本。
+- **更新链路已换**：从上游 `dl.reasonix.io` 改为本 fork 的 GitHub Releases，签名密钥归
+  本 fork；2.70.1 及更早的安装要手动装一次带新密钥的版本（第 17 节）。
 - **`oliver` / `torch` 远端是独立历史**（无共同祖先，用它们自己的
   `TORCH_HANDOFF.md`），本文档的判断一律以 `origin` 线为准。
 - **serve 慢但有解**：`go test ./...` 仍约 700s（最慢的包就是它，`-p` 只管包之间）。
@@ -1220,3 +1222,83 @@ boot 整包另有 3 条失败，把本轮改动全部 stash 后**以完全相同
 | 只验证 serve | `make test-serve`（5m8s） |
 | 全量（含 serve，慢） | `make test` / `go test ./...`（~703s+） |
 | 单跑某个 serve 测试 | 直接 `go test ./internal/frontend/serve/ -run X` |
+
+## 17. 重命名显示名 + fork 自己的更新链路（2026-11-29）
+
+2.70.1 之后的两件独立修复，都在 `fix/studio-rename-and-update-source`（PR #1，目标
+`studio`），按主题分成两个提交。合并后再发下一个 z 版本。
+
+| 提交 | 内容 |
+| --- | --- |
+| `9710c6189` | 重命名项目后，用户给的名字在窗口各处生效 |
+| `c48ab0f97` | 更新检查与安装改走本 fork 的签名发布 |
+
+### 17.1 重命名「保存失效」：保存成功，呈现层没接
+
+**现象**：右键已有项目 → 重命名 → 保存；对话框关闭，侧栏行不变。
+
+**根因**：内核一直把显示名写进 `serve-workspaces.json` 的 `Names`，并在 `/tree` 每行
+下发 `displayName`；桌面端**没有任何一处读这个字段**，侧栏、菜单、调色板、项目药丸一律
+渲染 `ws.name`（文件夹自己的名字）。所以保存是成功的，只是没人显示。
+
+**修法**（按呈现层与内核各一半）：
+
+- `port/hub.ts` 的 `readByDisplayName`：树数据进入界面时统一取「用户给的名字，否则文件夹
+  名」，本地树与远程树都过它。侧栏、调色板、项目药丸、移动会话弹窗、悬停卡一次全部生效。
+- 侧栏搜索：内核 `q` 过滤同时认文件夹名与显示名（`hub_tree_page.go` 的 `names` 参数）。
+- `RuntimeView` 增加 `displayName`（`wire-parity` 两端同步），窗口面包屑、多面板标签、
+  远程运行行、`PeerHeldBar` 一起跟上。
+- 回归测试：`port/hub.test.ts`、`workspace-context-menu.interaction.test.tsx`、
+  `panetabs.interaction.test.tsx`、`chrome-project-name.interaction.test.tsx`，Go 侧新增
+  `hub_tree_workspace_meta_test.go`（`/tree` 与 `/runtimes` 都带显示名、搜索命中显示名）。
+
+### 17.2 更新链路：dl.reasonix.io → 本 fork 的 GitHub Releases
+
+**原状况**：版本面板读 `https://dl.reasonix.io/studio/versions.json`——上游镜像，本 fork
+没有发布（DNS 直接失败）；`release-fork.yml` 发的安装包也没有 minisign 签名，而客户端
+内嵌的是上游公钥，即使目录可达也会在校验处拒绝。
+
+**现在的链路**：
+
+| 环节 | 位置 |
+| --- | --- |
+| 目录 | `https://github.com/FuchaZ/DeepSeek-Reasonix/releases/latest/download/versions.json` |
+| 清单 | 每个 release 的 `latest.json`；资产/Sig 地址指向该 release 的 GitHub 资产 |
+| 签名 | fork 自己的 minisign 密钥；公钥在 `internal/platform/update/verify.go`（Key ID `7010079A6817E19C`）|
+| 备注 | `raw.githubusercontent.com/FuchaZ/DeepSeek-Reasonix/z<版本>/release-notes/studio/<版本>.md` |
+| 发布 | `.github/workflows/release-fork.yml`：构建 → 签 installer/portable → 生成 `latest.json` → 合并 `versions.json` → 发 GitHub Release |
+| 目录脚本 | `scripts/update-versions-index.sh` 新增 `UPDATE_INDEX_MANIFEST_BASE` / `UPDATE_INDEX_NOTES_PREFIX`；不设时保持上游行为 |
+
+**密钥与 secrets**：两个 secret 已于 2026-11-29 写入 `FuchaZ/DeepSeek-Reasonix` 的 Actions：
+`MINISIGN_PRIVATE_KEY`、`MINISIGN_PASSWORD`。
+
+- 本地副本：`C:\Users\FuChaZ\.reasonix-studio-signing\`（`reasonix.key` / `password.txt`；
+  密码无尾换行，写入 secret 时必须保持无换行）。
+- **私钥丢失只能换钥，换钥又需要所有用户再手动装一次**——务必存进密码管理器。
+
+### 17.3 发布流程（以后照这个走）
+
+1. 从 `studio` 切分支开发，测试与 PR 合回 `studio`。
+2. 发版前在 `studio` 上提交 `release-notes/studio/<版本>.md`；workflow 会检查它存在。
+3. 在 `studio` 历史里的提交上打 `z<主>.<次>.<补丁>` 标签并推送。`release-fork.yml` 自动
+   构建、签名、发布，并把新版本并入 `versions.json`。
+4. 应用从 `releases/latest/download/versions.json` 发现新版本。**不要**在同一仓库手动把
+   别的 Release 标成 latest，否则目录会指错。
+5. **过渡**：2.70.1 及更早的安装内嵌的是上游公钥，必须手动安装第一个带 fork 密钥的版本
+   （建议 2.70.2）；之后才能应用内更新。
+
+### 17.4 验证
+
+- Go：`internal/platform/update`、`internal/platform/appupdate`、`desktop/cmd/sign`、
+  `desktop/cmd/studio-manifest`、serve 的版本路由（`TestVersionRoutes|TestPinRoute|TestNotesRoute`）
+  全过。
+- 前端：受影响的 8 个测试文件全过（侧栏、标签页、标题栏、远程、版本面板）；`pnpm typecheck` 通过。
+- `gofmt`、`go vet`（改动包）、`golangci-lint`（改动包）、`repolint -changed` 干净。
+- 真钥自检：用 fork 私钥签一个探针，`cmd/sign verify` 按内嵌公钥通过——签名与信任根一致。
+- 模拟发布：`latest.json` 的资产/Sig/大小/SHA256 正确；目录脚本输出正确的 `manifest` 与
+  `notes` 地址。
+- 实际 URL：notes 与 `z2.70.1` 资产均 200；`releases/latest/download/versions.json` 在首个
+  新流程发布前为 404（预期）。
+- `internal/assembly/boot` 全量 344s：两败，均与本次改动无关——`TestCompositionLinkedExtensionResources`
+  是本机没有创建符号链接的特权（`*os.LinkError`），`TestBuildNoticesMissingAPIKey` 单跑
+  6.5s 通过（测试间干扰）；两者与第 15.4 节记录同因。

@@ -10,14 +10,15 @@ import (
 
 // TestEmbeddedPublicKeyParses guards the hard-coded publicKey constant: it must
 // parse and carry the expected key ID, so a copy-paste slip is caught here rather
-// than silently failing every signature check in the field.
+// than silently failing every signature check in the field. 7010079A6817E19C is
+// the fork's release key.
 func TestEmbeddedPublicKeyParses(t *testing.T) {
 	var key minisign.PublicKey
 	if err := key.UnmarshalText([]byte(publicKey)); err != nil {
 		t.Fatalf("embedded public key does not parse: %v", err)
 	}
-	if got := fmt.Sprintf("%016X", key.ID()); got != "AF12CA46F4A9EBB0" {
-		t.Fatalf("embedded public key ID = %s, want AF12CA46F4A9EBB0", got)
+	if got := fmt.Sprintf("%016X", key.ID()); got != "7010079A6817E19C" {
+		t.Fatalf("embedded public key ID = %s, want 7010079A6817E19C", got)
 	}
 }
 

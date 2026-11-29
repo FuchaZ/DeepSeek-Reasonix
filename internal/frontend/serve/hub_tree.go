@@ -90,7 +90,7 @@ func (h *Hub) tree(w http.ResponseWriter, r *http.Request) {
 		if st, err := os.Stat(ref.root); err != nil || !st.IsDir() {
 			node.Missing = true
 		}
-		page := h.projectPage(ref.roots, node.Name, open, window, window.limitFor(ref.root))
+		page := h.projectPage(ref.roots, []string{node.Name, node.DisplayName}, open, window, window.limitFor(ref.root))
 		// The 任务 group is a standing section, so the app's own folder is listed
 		// even before anything was said in it — an unremembered project is not.
 		if !ref.remembered && !auto && !page.Said && (page.Status == nil || page.Status.CountsComplete) {

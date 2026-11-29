@@ -131,3 +131,13 @@ describe("closing a pane that is still working", () => {
     expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }).hasAttribute("data-action")).toBe(false);
   });
 });
+
+it("names a pane's project by the name the user gave it", () => {
+  const tabs = [
+    tab("A", false),
+    { ...tab("B", false), rt: { id: "B", root: "/w/B", name: "B", displayName: "外设驱动" } as RuntimeView },
+  ];
+  render(<PaneTabs tabs={tabs} active="A" showRoot onFocus={() => {}} onClose={() => {}} onRename={() => {}} />);
+  const project = document.querySelector('[data-pane="B"] .ptab-ws');
+  expect(project?.textContent).toBe("外设驱动");
+});

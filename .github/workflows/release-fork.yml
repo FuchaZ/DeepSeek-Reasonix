@@ -1,9 +1,10 @@
 name: Release Studio (fork)
 
-# This fork publishes Windows only, from a z-prefixed tag (z2.62.0). Upstream's
-# release-studio.yml signs with the original project's Certum and minisign keys
-# and mirrors the result to the original catalog; this repository holds neither,
-# so the bundle here is unsigned and the release is a GitHub release alone.
+# This fork publishes Windows only, from a z-prefixed tag (z2.62.0). It signs
+# with the fork's own minisign key and publishes latest.json and versions.json as
+# release assets: the running app reads the catalog from
+# releases/latest/download/versions.json and verifies the installer with the
+# public key compiled into internal/platform/update.
 
 on:
   push:
@@ -114,12 +115,29 @@ jobs:
             -c.nsis.artifactName='ReasonixStudio-windows-${arch}-${version}-installer.${ext}'
           ls -la ../../dist/ReasonixStudio-*
 
+      # The running app verifies every update with the minisign key compiled into
+      # internal/platform/update; an unsigned release cannot be installed in-app,
+      # so a missing key fails the release here.
+      - name: Sign the installer and the portable archive
+        working-directory: desktop
+        shell: bash
+        env:
+          MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          test -n "$MINISIGN_PRIVATE_KEY" || { echo "::error::MINISIGN_PRIVATE_KEY is unset; an unsigned release cannot update in-app"; exit 1; }
+          go run ./cmd/sign sign "../dist/ReasonixStudio-windows-amd64-${version}-installer.exe" "../dist/ReasonixStudio-windows-amd64-${version}-portable.zip"
+          go run ./cmd/sign verify "../dist/ReasonixStudio-windows-amd64-${version}-installer.exe"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: studio-windows-amd64
           path: |
             dist/ReasonixStudio-windows-amd64-*-installer.exe
             dist/ReasonixStudio-windows-amd64-*-portable.zip
+            dist/ReasonixStudio-windows-amd64-*-installer.exe.minisig
+            dist/ReasonixStudio-windows-amd64-*-portable.zip.minisig
           if-no-files-found: error
           retention-days: 7
 
@@ -139,6 +157,38 @@ jobs:
           name: studio-windows-amd64
           path: dist
 
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The manifest names the release's own asset URLs (no R2 mirror here), and
+      # the catalog adds this version to the one the previous release published,
+      # so a rollback still resolves every older manifest.
+      - name: Write the update manifest and the versions catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build-windows.outputs.tag }}
+          VERSION: ${{ needs.build-windows.outputs.version }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          (cd desktop && go run ./cmd/studio-manifest ../dist "$VERSION" "$TAG")
+          previous="$(gh release list --exclude-drafts --limit 100 --json tagName,createdAt --jq '[.[] | select(.tagName | startswith("z"))] | sort_by(.createdAt) | reverse | .[0].tagName // empty')"
+          rm -rf "$RUNNER_TEMP/versions" && mkdir -p "$RUNNER_TEMP/versions"
+          source=-
+          if [ -n "$previous" ] && gh release download "$previous" -p versions.json -D "$RUNNER_TEMP/versions" 2>/dev/null; then
+            source="$RUNNER_TEMP/versions/versions.json"
+          else
+            echo "no previous catalog; starting a new one"
+          fi
+          notes="https://raw.githubusercontent.com/${REPO}/${TAG}/release-notes/studio/${VERSION}.md"
+          UPDATE_INDEX_MANIFEST_BASE="https://github.com/${REPO}/releases/download" \
+          UPDATE_INDEX_NOTES_PREFIX="https://raw.githubusercontent.com/${REPO}/${TAG}/release-notes/studio/" \
+            bash scripts/update-versions-index.sh "$source" "$VERSION" "$TAG" studio \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 20 "$notes" > dist/versions.json
+          jq -e --arg v "$VERSION" '[.versions[].version] | index($v) != null' dist/versions.json >/dev/null
+
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -150,10 +200,13 @@ jobs:
           portable="dist/ReasonixStudio-windows-amd64-${VERSION}-portable.zip"
           test -f "$installer" || { echo "::error::the installer is missing"; exit 1; }
           test -f "$portable" || { echo "::error::the portable archive is missing"; exit 1; }
-          (cd dist && sha256sum ReasonixStudio-* > SHA256SUMS.txt)
+          test -f "$installer.minisig" || { echo "::error::the installer is unsigned; run the signing step first"; exit 1; }
+          (cd dist && sha256sum ReasonixStudio-*-installer.exe ReasonixStudio-*-portable.zip > SHA256SUMS.txt)
           gh release create "$TAG" \
             --title "$TAG" \
             --notes-file "release-notes/studio/${VERSION}.md" \
-            "$installer" \
-            "$portable" \
-            dist/SHA256SUMS.txt
+            "$installer" "$installer.minisig" \
+            "$portable" "$portable.minisig" \
+            dist/SHA256SUMS.txt \
+            dist/latest.json \
+            dist/versions.json

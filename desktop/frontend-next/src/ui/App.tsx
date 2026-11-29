@@ -565,7 +565,8 @@ export function App({ hub }: { hub: HubPort }) {
 
       <Chrome
         task={tree.some((ws) => ws.auto && ws.root === (report.status?.workspaceRoot || ""))}
-        host={runtimes.find((rt) => rt.id === active)?.host}
+        host={activeRuntime?.host}
+        projectName={activeRuntime?.displayName}
         port={activePort}
         status={report.status}
         workspace={report.workspace}
