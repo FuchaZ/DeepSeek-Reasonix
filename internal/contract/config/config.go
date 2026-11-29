@@ -1092,13 +1092,12 @@ type AgentConfig struct {
 	// GoalTokenBudget bounds an unattended Goal loop by cumulative tokens.
 	// Off unless set: a Goal runs until it finishes or you stop it.
 	GoalTokenBudget int `toml:"goal_token_budget"`
-	// MaxSubagentConcurrency bounds how many sub-agents (task, fleet items,
-	// profile skills, nested children) may run at once in one session.
-	// 0, the default, sets no limit. The user file only.
+	// MaxSubagentConcurrency bounds how many sub-agents (spawn_agents children
+	// and profile skills) may run at once in one session. 0, the default, sets
+	// no limit. The user file only.
 	MaxSubagentConcurrency int `toml:"max_subagent_concurrency"`
-	// MaxParallelWriters bounds concurrent writer-capable sub-agents that
-	// declare non-overlapping write_paths. 0, the default, sets no limit: the
-	// path claims keep writers apart, not a count. The user file only.
+	// MaxParallelWriters bounds concurrent writer-capable sub-agents.
+	// 0, the default, sets no limit. The user file only.
 	MaxParallelWriters int    `toml:"max_parallel_writers"`
 	SubagentClaims     string `toml:"subagent_claims"` // "optimistic" (default) or "strict"; the user file only
 	WriteLease         string `toml:"write_lease"`     // "optimistic" (default) or "strict"; the user file only

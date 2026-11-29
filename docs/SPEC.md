@@ -477,9 +477,9 @@ func (p Policy) Decide(toolName string, readOnly bool, args json.RawMessage) Dec
   capabilities enter the dedicated Planner proxy; only hinted readers enter
   strict read-only sub-agent execution. `plan_mode_read_only_commands` is
   retained for config/session round trips and does not grant or revoke calls in
-  the main Plan workflow. `read_only_task` and `read_only_skill` remain strict
-  read-only capabilities with their own tool registry and safe foreground Bash;
-  writer-capable `task` and skill execution remain permission-gated instead of
+  the main Plan workflow. `read_only_skill` remains a strict read-only
+  capability with its own tool registry and safe foreground Bash; writer-capable
+  `spawn_agents` and skill execution remain permission-gated instead of
   Plan-blocked, and their child turns inherit the Plan workflow marker and
   explicit phase opt-outs.
 - **User decisions are separate from tool approvals.** Runtime tool approval has
@@ -655,29 +655,26 @@ frontmatter, and Skill directories containing `references/` or `scripts/` are
 refused so an editor cannot silently flatten or discard rich Skill content.
 Built-in profiles support configuration overrides but have no writable file.
 
-Effective model and effort precedence is: per-profile
-`agent.subagent_models` / `agent.subagent_efforts`, this call's `model` /
-`effort` on `task`/`fleet`, profile frontmatter, `agent.subagent_model` /
-`agent.subagent_effort`, then executor/default model configuration.
+Effective model and effort precedence for a skill child is: per-profile
+`agent.subagent_models` / `agent.subagent_efforts`, profile frontmatter,
+`agent.subagent_model` / `agent.subagent_effort`, then executor/default model
+configuration. `spawn_agents` has no per-call model or effort: its children run
+on the parent's provider, except that a turn carrying images routes them to the
+configured vision role.
 
-`task` accepts optional `profile` and `write_paths`. `fleet` dispatches 2–64
-profile-aware tasks under a session scheduler
-(`agent.max_subagent_concurrency`, default 6; `agent.max_parallel_writers`,
-default 3). Profile names are resolved at runtime from the Skill store and
-must never enter tool schemas or the parent system prompt. Custom and named
-built-in profile bodies are the full child system prompt (no implicit
-concise default). `parallel_tasks` remains the compatible read-only batch
-API on the same scheduler. In a persisted parent session, parallel/fleet
-children save independent transcripts; the aggregate carries bounded previews
-and stable refs, and `read_subagent_result` pages a referenced final answer by
-UTF-8 byte offset under the current conversation-lineage/workspace boundary.
-A ref is the only address a child answer has, so an aggregate that never
-arrived — a background task or fleet a restart repaired to `interrupted` —
-would strand every child it had already completed. `list_subagents` enumerates
-the children a conversation owns, newest first, under the same
-lineage/workspace boundary, so that work is recovered by reference instead of
-re-run. Both readers are parent-only: a child enumerating its siblings would be
-exactly the ambient channel §3.13 denies.
+`spawn_agents` takes 1–8 independent tasks, each in its own fresh session with
+`read_file` / `write_file` / `bash`, and runs them concurrently. It is
+foreground by default; `run_in_background` starts each child under a session
+job and returns a ref plus a job id per child, so the child outlives the turn
+and its result opens a later turn. Profile names are resolved at runtime from
+the Skill store and must never enter tool schemas or the parent system prompt;
+`run_skill` and `read_only_skill` take the identifier directly. Custom and
+named built-in profile bodies are the full child system prompt (no implicit
+concise default). In a persisted parent session, children save independent
+transcripts; the aggregate carries bounded previews and stable refs, and
+`read_subagent_result` pages a referenced answer by UTF-8 byte offset under the
+current conversation-lineage/workspace boundary — or returns a running child's
+partial record, labelled as not an answer.
 Headless runs remain ephemeral and return fair bounded previews without refs.
 See [Subagent profiles](./SUBAGENT_PROFILES.md)
 for the user-facing command and file-format contract.
@@ -888,13 +885,14 @@ isolation ever turns up.
 
 ### 3.15 One child-construction primitive
 
-The APIs that spawn a child are many — `task`, `read_only_task`, `fleet`,
-`parallel_tasks`, `run_skill`, `/<profile>`, `reasonix subagent run|try`,
-desktop preview. The execution primitive behind them must stay one. Each entry
-point compiles its request into a `ProfileExecSpec` and hands it to
-`TaskTool.RunProfileSpec`, which is the only place that resolves depth, tool
-scope, permissions, sandbox, write claims, scheduler slots, the MCP frontend,
-the transcript and capsule, the evidence ledger, and the completion contract.
+The APIs that spawn a child are several — `spawn_agents`, `run_skill`,
+`read_only_skill`, built-in profile tools, `/<profile>`,
+`reasonix subagent run|try`, side conversations, desktop preview. The execution
+primitive behind them must stay one. Each entry point compiles its request into
+a `delegation.RunSpec` and hands it to `Runner.Run` (or `Runner.Start` for the
+background path), which is the only place that resolves depth, tool scope,
+permissions, sandbox, the MCP frontend, the transcript and capsule, the
+evidence ledger, and the completion contract.
 
 This is not a style preference. A safety boundary spread across several
 construction paths only has to be forgotten once: past regressions where a
@@ -962,9 +960,9 @@ token, cache, cost, and duration totals:
 | `write_scope_violations` | writes that escaped a declared claim |
 
 The control axis is partial, and the counters are what revealed it.
-`--ablate subagent` removes `task`, `read_only_task`, `fleet`, and
-`parallel_tasks`, but a run can still delegate through a `runAs=subagent`
-profile skill: a measured `no-subagent` arm spent a child run on `explore`.
+`--ablate subagent` removes `spawn_agents` and the subagent skill tools, but a
+run can still delegate through a `runAs=subagent` profile skill reached another
+way: a measured `no-subagent` arm spent a child run on `explore`.
 Treat that arm as "no task-tool delegation", not "single agent", and read
 `subagent_runs` to see what actually happened rather than trusting the label.
 Nested depth is `agent.max_subagent_depth`.

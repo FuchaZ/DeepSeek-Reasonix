@@ -156,7 +156,7 @@ func machineTasks(dir, sessionFilter string, identityKey []byte) ([]machineTask,
 			return nil, err
 		}
 		for _, view := range views {
-			if view.Kind != "task" {
+			if view.Kind != "task" && view.Kind != "subagent" {
 				continue
 			}
 			status := view.Status

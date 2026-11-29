@@ -5,13 +5,15 @@ status: active
 reviewed: 2026-11-29
 ---
 
-# Studio 会话交接：从图片预览到 2.70.2（第 1–17 节）
+# Studio 会话交接：从图片预览到 2.70.3（第 1–18 节）
 
 **先读这一节。** 文档按轮次累积，早期的节保留当时的判断（包括被推翻的），
-越往后越新。当前状态以第 16、17 节为准：
+越往后越新。当前状态以第 16、17、18 节为准：
 
 - **已发布**：2.70.2（`z2.70.2` = `9350a95fef`）。上一版 2.70.1（`0d36b21d4`）修掉了
   2.70.0 的两个回归；2.67.1 之后的 2.68 / 2.69.x 汇总见第 14.1 节。
+- **本地已构建、未发布**：2.70.3 的 NSIS 安装包在第 18 节（子代理行为修复）。
+  没有 push，也没有打标签；发布按 17.3 的流程单独走。
 - **分支**：`studio` 与 `origin/studio` 同步。本轮两个修复经
   `fix/studio-rename-and-update-source`（PR #1）合入，分支已删除。
 - **更新链路已换**：从上游 `dl.reasonix.io` 改为本 fork 的 GitHub Releases，签名密钥归
@@ -1305,3 +1307,90 @@ boot 整包另有 3 条失败，把本轮改动全部 stash 后**以完全相同
 - `internal/assembly/boot` 全量 344s：两败，均与本次改动无关——`TestCompositionLinkedExtensionResources`
   是本机没有创建符号链接的特权（`*os.LinkError`），`TestBuildNoticesMissingAPIKey` 单跑
   6.5s 通过（测试间干扰）；两者与第 15.4 节记录同因。
+
+## 18. 子代理行为：后台执行 + 六个「说到做不到」（2026-11-29，未发布）
+
+起点不是重构，是**用出来的问题**：用户在主对话里派 5 个子代理，界面卡住 807 秒，
+期间打的字要么排队、要么显示「这条插话在本轮结束前没来得及送达」。另一个用户反馈
+`wait` 是鸡肋——它原本服务后台 bash，而子代理那条路在 `ad2c963475` 里被删了。
+
+对照了 MiMo Code 的同代实现（只读，未改对方代码），确认这不是配置问题：
+`spawn_agents` 是**一次工具调用**，`Execute` 里 `wg.Wait()` 等全部子代理，而插话只在
+**每一轮工具循环的开头**被消费。所以父代理在整批子代理跑完前不可用。
+
+### 18.1 改动清单
+
+| 问题 | 修法 |
+| --- | --- |
+| 父代理被整批子代理锁死 | `spawn_agents` 新增 `run_in_background`：每任务挂一个 `jobs.Manager` job，立即返回 ref + job id，子代理活过本轮，完成经 `OnJobCompletion` 自动开新一轮 |
+| `SubagentStart/Stop` 从不触发 | 触发条件从写死 `call.Name == "task"` 改为按委托能力判定（`delegatesSubagents`）；`ResolveCall` 不认 `CapabilityAliases`，所以别名救不了旧写法 |
+| `reasonix.subagent.*` 有消费方、无生产者 | 新增 `internal/runtime/delegation/progress.go`：按阶段变化发一次状态、正文预览截尾 2 KiB、每子代理恰好一个终态 |
+| 运行中的子代理读不到 | `ReadResult` 先读 live 副本（`MarkRunning` 发布），返回 `running` + 部分转录，不再报 "already running" |
+| 取消被记成失败 | 新增 `saveCancelledOrFailed`：`ctx.Err() != nil` → `cancelled`，否则 `failed` |
+| 可写子代理拿到只读提示 | `DefaultReadOnlyTaskSystemPrompt` → `DefaultSubagentSystemPrompt`；`<subagent-context>` 里「需要时才委托」改为「不要委托」 |
+| 递归工具表缺新名字 | `subagentRecursiveTools` 与只读排除表补 `spawn_agents` |
+| `continue_from` 已不生效却仍在 schema | 从 `run_skill` 与子代理技能 schema 移除，调用时明确报错「总是开新会话」 |
+
+同时删掉三个无调用者的死代码：`ReadFinalAnswer`、`splitSubagentRunResult`、
+`extractSubagentRef`，以及 `nested_sink.go` 里已成死代码的 `nestedSink`/`subSinkFor`
+（保留仍在用的 `namespaceToolID`）。
+
+### 18.2 后台路径的实现要点
+
+`Runner` 拆成「先分配句柄、再执行」：`prepareRun` 做完 provider、工具面、前缀、落盘
+记录的准备，`Start` 立刻返回 `RunHandle{Ref, Done}`，`run` 在 goroutine 里执行。
+三个易错点：
+
+- **上下文**：子代理不能被父轮的取消切掉，所以后台跑在
+  `agent.CarryComposition(ctx, context.Background())` 上——只带走父轮已解析的
+  composition，不带走取消信号。
+- **job writer 的交接**：`RunHandle.SetJobWriter` 与 `outSet` channel 做一次性交接，
+  子代理等 writer 就位再起跑，避免竞争。
+- **答案读取**：`RunHandle.Answer()` 走 `ReadResult` 的同一套所有权校验，job 不能把
+  一个会话的答案展示给另一个会话。
+
+`background` 在无 job manager 时**明确拒绝**，而不是退回阻塞——那正好是
+`run_in_background` 要求反面的行为。
+
+### 18.3 验证（真机，内置浏览器驱动）
+
+用 `reasonix web --auth none` 在仓库工作区起服务，真实 provider
+（`magpie/workbuddy/deepseek-v4.1-flash`）：
+
+- 前台 `spawn_agents` 两任务 → 返回 28 / 449，`find` 命令正确、未越权写。
+- `/subagents` 返回 4 条记录，含 model、effort、parentCall、state。
+- `read_subagent_result` 按 ref 读回：`bytes 0-151 of 151, status=completed`。
+- **后台模式**：`sleep 90` × 2，5 秒内返回两个 job id + ref，没等。
+- **插话**：子代理跑 `sleep 90` 期间发「2+2」，30 秒内答 4——父代理完全没被堵。
+- 后台完成后 alpha / beta 自动送达，开了新一轮。
+
+单元测试：`internal/runtime/delegation` 新增 `subagent_lifecycle_test.go`（9 例：
+取消/失败区分、live 读取、进度终态唯一、schema 暴露 `run_in_background`、无 job
+manager 拒绝、后台立即返回）。`ext/skill` 的 `continue_from` 用例改为断言**被拒绝**。
+
+门禁：`gofmt` 干净、`go vet ./...` 全绿、`repolint` clean、
+`delegation` / `ext/skill` / `contract/config` / `boot`（子代理相关）全过。
+
+### 18.4 已知未做
+
+- **`subagent_claims` 是空壳**：配置字段、`/subagent-claims` 端点、桌面面板、i18n
+  四层都在，但自 `ad2c963475` 删掉 `write_paths` 后**没有任何代码读取它**。删除要动
+  五层，暂留。
+- **`golangci-lint` 本机未装**（需 `make lint-install`），这一道门禁没跑。
+- **`WriteScheduler` 与 `SubagentWriteClaim` 接线不完整**：子代理内不预留父写入，
+  `spawn` 不 `Acquire` 并发槽；receipts 的「越界写 / 未围栏」两行因此永不出现。
+- **`docs/SPEC.md` 仍有 fleet 时代的设计叙述**（§3.14 的依赖图等），只改了直接指导
+  实现的两段。
+- **后台子代理没有并发上限**：`max_subagent_concurrency` 仍未被 spawn 路径消费。
+
+### 18.5 与 MiMo 的对照结论（供以后判断）
+
+收敛的是**投递机制**：后台跑、完成自回、可看进度、可读中间结果、取消≠失败。
+分岔的是**身份模型**：MiMo 的 actor 可被 `send` 唤醒续写，我们的每次运行是一条
+带 lineage 的独立记录，且这次**主动关掉了** `continue_from`。
+
+后台模式实际上部分撤销了 `ad2c963475`（那次删掉了 background sub-tasks）。两次决定
+都有依据，只是实测数据（807 秒）比设计上的整洁更重要。
+
+要真正向 MiMo 靠拢，需要动的是 `SubagentRun` 的生命周期假设（让一个运行能被再次
+唤醒），而不是工具描述。现在没做，是留着的口子。

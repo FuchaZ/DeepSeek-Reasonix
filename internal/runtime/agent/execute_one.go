@@ -679,7 +679,10 @@ func (a *Agent) finishToolExecution(ctx context.Context, plan *toolCallPlan) too
 	if a.role.plannerMCPExecution && isMCPExecutionTarget(runTool, permName) && tool.IsMCPServerAuthorized(runTool) && !tool.HasMCPDestructiveHint(runTool) {
 		cctx = tool.WithNonDestructiveMCPExecutionIntent(cctx)
 	}
-	if a.svc.hooks != nil && call.Name == "task" && !isBackgroundTaskCall(call.ExecutionArguments()) {
+	// The Subagent pair brackets any call whose delegation profile says it
+	// dispatches children; a name list is what left it attached to a tool
+	// nobody registers.
+	if a.svc.hooks != nil && delegatesSubagents(runTool, runArgs) && !isBackgroundTaskCall(call.ExecutionArguments()) {
 		a.svc.hooks.SubagentStart(ctx, call.ID, json.RawMessage(call.ExecutionArguments()))
 		// Stop answers every exit after Start, including a cancelled turn, whose
 		// ctx would otherwise kill the hook before it runs.

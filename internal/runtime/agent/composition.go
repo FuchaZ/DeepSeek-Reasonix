@@ -54,6 +54,17 @@ func ChildCompositionPrompt(ctx context.Context, base string) string {
 	return persona.ApplySuffix(persona.ApplyPrefix(base, settings), settings)
 }
 
+// CarryComposition copies the composition binding in ctx onto base. Work that
+// outlives the turn it was started from (a background job) must start from a
+// context without the turn's cancellation but still carry what the turn had
+// resolved, or the child runs under a different composition than its parent.
+func CarryComposition(ctx context.Context, base context.Context) context.Context {
+	if b, ok := ctx.Value(compositionContextKey{}).(*agentcomposition.Binding); ok && b != nil {
+		return context.WithValue(base, compositionContextKey{}, b)
+	}
+	return base
+}
+
 // BindChildComposition is called before the first child provider request.
 func BindChildComposition(ctx context.Context, sess *sessionstore.Session, decorate bool) error {
 	b, _ := ctx.Value(compositionContextKey{}).(*agentcomposition.Binding)

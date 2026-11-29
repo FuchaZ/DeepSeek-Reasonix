@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
 	"reasonix/internal/contract/event"
+	"reasonix/internal/tools/jobs"
 )
 
 const (
@@ -19,6 +21,10 @@ const (
 	spawnHeadMax     = 2000
 	spawnTitleRunes  = 80
 	spawnReadToolRef = "read_subagent_result"
+	// Names the paired tool inside a description, so producer and reader cannot
+	// drift apart by a rename.
+	spawnToolRef     = "spawn_agents"
+	spawnWaitToolRef = "wait"
 )
 
 type Spawner struct{ runner *Runner }
@@ -28,7 +34,7 @@ func NewSpawner(runner *Runner) *Spawner { return &Spawner{runner: runner} }
 func (*Spawner) Name() string { return SpawnToolName }
 
 func (*Spawner) Description() string {
-	return "Run independent tasks in parallel, each in its own fresh session that does not see this conversation. A sub-agent has three tools: read_file, write_file and bash. In plan mode it can only read. Give each task a short title and a self-contained task. Every sub-agent's full answer is archived; you get back its title, a reference, and the opening of its answer. When an answer is cut off, read the rest with " + spawnReadToolRef + " using the reference. Each result also lists the files the sub-agent read and wrote, so you can open the exact ones yourself. Do not delegate reading a file you are about to edit: read it yourself. Use sub-agents for broad searches, for questions that need only a conclusion, and for independent work that can run in parallel. Sub-agents cannot start sub-agents."
+	return "Run independent tasks in parallel, each in its own fresh session that does not see this conversation. A sub-agent has three tools: read_file, write_file and bash. In plan mode it can only read. Give each task a short title and a self-contained task. Every sub-agent's full answer is archived; you get back its title, a reference, and the opening of its answer. When an answer is cut off, read the rest with " + spawnReadToolRef + " using the reference. Each result also lists the files the sub-agent read and wrote, so you can open the exact ones yourself. Do not delegate reading a file you are about to edit: read it yourself. Use sub-agents for broad searches, for questions that need only a conclusion, and for independent work that can run in parallel. Sub-agents cannot start sub-agents.\n\nThis call holds the turn until every task has finished, and mid-turn guidance from the user cannot be read until it returns. Set run_in_background when the work is long or the user may want to redirect: the call then returns at once with a job id, the sub-agents keep running across turns, and their results arrive as a new turn — collect them with " + spawnWaitToolRef + " if you need them sooner. Prefer background for anything that may take minutes."
 }
 
 func (*Spawner) Schema() json.RawMessage {
@@ -50,7 +56,8 @@ func (*Spawner) Schema() json.RawMessage {
       "required":["title","task"],
       "additionalProperties":false
     }
-  }
+  },
+  "run_in_background":{"type":"boolean","description":"Return at once with a job id instead of holding the turn: the sub-agents keep running across turns, and their results arrive as a new turn (or collect them with wait). Use for work that may take minutes, or when the user may want to redirect. In a session with background jobs unavailable this is refused rather than silently blocking."}
 },
 "required":["tasks"],
 "additionalProperties":false
@@ -79,6 +86,15 @@ type spawnTask struct {
 	Tools []string `json:"tools"`
 }
 
+// backgroundResult is one child a background call started: the durable
+// reference an answer is read back through, and the job that carries it.
+type backgroundResult struct {
+	Title string `json:"title"`
+	Ref   string `json:"ref,omitempty"`
+	Job   string `json:"job,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
 type spawnResult struct {
 	Title string   `json:"title"`
 	Ref   string   `json:"ref,omitempty"`
@@ -95,7 +111,8 @@ func (s *Spawner) Execute(ctx context.Context, args json.RawMessage) (string, er
 		return "", fmt.Errorf("sub-agents are not available in this session")
 	}
 	var p struct {
-		Tasks []spawnTask `json:"tasks"`
+		Tasks           []spawnTask `json:"tasks"`
+		RunInBackground bool        `json:"run_in_background"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil {
 		return "", fmt.Errorf("arguments must be {tasks: [{title, task}]}: %w", err)
@@ -111,6 +128,9 @@ func (s *Spawner) Execute(ctx context.Context, args json.RawMessage) (string, er
 			return "", fmt.Errorf("task %d has no task text", i+1)
 		}
 	}
+	if p.RunInBackground {
+		return s.background(ctx, p.Tasks)
+	}
 	head := min(max(spawnHeadBudget/len(p.Tasks), spawnHeadMin), spawnHeadMax)
 	results := make([]spawnResult, len(p.Tasks))
 	var wg sync.WaitGroup
@@ -123,6 +143,41 @@ func (s *Spawner) Execute(ctx context.Context, args json.RawMessage) (string, er
 		return "", err
 	}
 	return string(out), nil
+}
+
+// background opens every task under jobs.Manager and answers at once. Each job
+// carries one child: the child outlives this turn, and the job completing is
+// what opens the next turn with its result. The call refuses when the session
+// has no job manager (a headless run), because falling back to a blocking call
+// would be the opposite of what run_in_background asked for.
+func (s *Spawner) background(ctx context.Context, tasks []spawnTask) (string, error) {
+	jm, ok := jobs.FromContext(ctx)
+	if !ok {
+		return "", fmt.Errorf("run_in_background is not available in this session (no background job manager); call %s without it to wait for the results", spawnToolRef)
+	}
+	session := jobs.SessionFromContext(ctx)
+	out := make([]backgroundResult, len(tasks))
+	for i, t := range tasks {
+		title := truncateRunes(strings.TrimSpace(t.Title), spawnTitleRunes)
+		handle, err := s.runner.Start(ctx, RunSpec{Title: title, Task: t.Task, Kind: "task", Name: title, Tools: t.Tools, Index: i})
+		if err != nil {
+			out[i] = backgroundResult{Title: title, Error: err.Error()}
+			continue
+		}
+		h := handle
+		job := jm.StartForSession(session, "subagent", title, func(_ context.Context, w io.Writer) (string, error) {
+			h.SetJobWriter(w)
+			<-h.Done
+			return h.Answer()
+		})
+		out[i] = backgroundResult{Title: title, Ref: h.Ref, Job: job.ID}
+	}
+	b, err := json.Marshal(map[string]any{"background": true, "agents": out})
+	if err != nil {
+		return "", err
+	}
+	msg := "\n\nThese sub-agents run across turns. Each result arrives as a new turn when it finishes; if you need one sooner, wait for its job, or read it with " + spawnReadToolRef + " using its ref. Mid-turn guidance from the user can be read while they run."
+	return string(b) + msg, nil
 }
 
 func (s *Spawner) one(ctx context.Context, index int, t spawnTask, head int) spawnResult {

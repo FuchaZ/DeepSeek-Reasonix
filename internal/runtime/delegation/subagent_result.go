@@ -38,7 +38,7 @@ func NewSubagentResultTool(store *SubagentStore, workspaceRoot string) *Subagent
 func (*SubagentResultTool) Name() string { return "read_subagent_result" }
 
 func (*SubagentResultTool) Description() string {
-	return "Read a completed sub-agent's full final answer by the Subagent reference returned from task, parallel_tasks, or fleet. Results are scoped to the current conversation lineage and paged by UTF-8 byte offset so large answers remain lossless without overflowing one tool result."
+	return "Read a completed sub-agent's full final answer, or a cancelled one's partial record, by the ref " + spawnToolRef + " returned. Results are scoped to the current conversation lineage and paged by UTF-8 byte offset so large answers remain lossless without overflowing one tool result."
 }
 
 func (*SubagentResultTool) Schema() json.RawMessage {
@@ -111,17 +111,11 @@ func (t *SubagentResultTool) Execute(ctx context.Context, args json.RawMessage) 
 	return b.String(), nil
 }
 
-// ReadFinalAnswer returns a completed child's answer, only when the caller owns
-// the parent conversation (or a verified descendant) and the workspace still
-// matches. The per-ref lock prevents a read racing the terminal transcript save.
-// A run that did not complete has no answer, so it is refused: adopting one as
-// a resolved result would hand its partial work to dependants as finished.
-func (s *SubagentStore) ReadFinalAnswer(ref, parentSession, workspaceRoot string) (string, sessionstore.SubagentStatus, error) {
-	return s.read(ref, parentSession, workspaceRoot, false)
-}
-
-// ReadResult is ReadFinalAnswer for a reader that only shows the text: a
-// cancelled child yields what it had gathered, labelled as not an answer.
+// ReadResult returns a completed child's answer, a cancelled child's partial
+// record labelled as not an answer, or a running child's live progress, only
+// when the caller owns the parent conversation and the workspace still matches.
+// A failed run is refused: adopting it would hand its partial work to
+// dependants as finished.
 func (s *SubagentStore) ReadResult(ref, parentSession, workspaceRoot string) (string, sessionstore.SubagentStatus, error) {
 	return s.read(ref, parentSession, workspaceRoot, true)
 }
@@ -134,6 +128,17 @@ func (s *SubagentStore) read(ref, parentSession, workspaceRoot string, partialOK
 	parentSession = strings.TrimSpace(parentSession)
 	if parentSession == "" {
 		return "", "", fmt.Errorf("subagent result parent session is required")
+	}
+	// A live run holds its own per-ref lock and has no transcript file yet, so
+	// its in-memory copy is read first: "already running" is not an answer.
+	if sess := s.liveSession(ref); sess != nil {
+		msgs := sess.Snapshot()
+		if meta, err := s.LoadMeta(ref); err == nil {
+			if err := s.checkOwner(ref, meta, parentSession, workspaceRoot); err != nil {
+				return "", meta.Status, err
+			}
+			return partialTranscript(msgs), sessionstore.SubagentRunning, nil
+		}
 	}
 	release, err := s.lock(ref)
 	if err != nil {
@@ -150,6 +155,9 @@ func (s *SubagentStore) read(ref, parentSession, workspaceRoot string, partialOK
 	}
 	readable := meta.Status == sessionstore.SubagentCompleted || (partialOK && meta.Status == sessionstore.SubagentCancelled)
 	if !readable {
+		if meta.Status == sessionstore.SubagentRunning {
+			return "", meta.Status, fmt.Errorf("subagent reference %q is still running; read it once it finishes, or wait for its job", ref)
+		}
 		return "", meta.Status, fmt.Errorf("subagent reference %q is %s; only completed results can be read", ref, meta.Status)
 	}
 
@@ -191,34 +199,6 @@ func boundedInline(s string, limit int) string {
 		return utf8Prefix(s, limit)
 	}
 	return utf8Prefix(s, limit-len("…")) + "…"
-}
-
-func splitSubagentRunResult(output string) (answer, ref string) {
-	ref = extractSubagentRef(output)
-	if ref == "" {
-		return strings.TrimSpace(output), ""
-	}
-	const marker = "\n\nFinal answer:\n"
-	if _, after, ok := strings.Cut(output, marker); ok {
-		return strings.TrimSpace(after), ref
-	}
-	return strings.TrimSpace(output), ref
-}
-
-func extractSubagentRef(output string) string {
-	const prefix = "Subagent reference: "
-	if !strings.HasPrefix(output, prefix) {
-		return ""
-	}
-	line := output
-	if end := strings.IndexByte(line, '\n'); end >= 0 {
-		line = line[:end]
-	}
-	ref := strings.TrimSpace(strings.TrimPrefix(line, prefix))
-	if sessionstore.ValidSubagentRef(ref) {
-		return ref
-	}
-	return ""
 }
 
 const (

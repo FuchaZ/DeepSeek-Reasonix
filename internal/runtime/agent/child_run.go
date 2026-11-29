@@ -248,7 +248,7 @@ func newDelegatedAgent(ctx context.Context, prov provider.Provider, reg *tool.Re
 }
 
 const subagentStartContext = `<subagent-context event="SubagentStart">
-Before acting, check the available skills and tools. If a relevant skill is available, invoke it before continuing. Delegate to another sub-agent only when the task genuinely benefits from isolated context and the delegation tool is available.
+Before acting, check the available skills and tools. If a relevant skill is available, invoke it before continuing. Do not delegate to another sub-agent: complete this task yourself with the tools you have, and return what the parent needs.
 </subagent-context>`
 
 // withSubagentSessionTemp installs a fresh session-private temporary directory

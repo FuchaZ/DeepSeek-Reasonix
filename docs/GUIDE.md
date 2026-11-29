@@ -71,7 +71,7 @@ reasoning_language = "auto"      # visible reasoning text: auto|zh|en
 # subagent_model = "deepseek-pro"     # optional default for runAs=subagent skills
 # subagent_models = { review = "deepseek-pro", security_review = "deepseek-pro" }
 # max_subagent_depth = 8              # nested delegation depth; a named stop against runaway recursion, 0 removes it; set 1 for the single-layer boundary (user config only)
-# max_subagent_concurrency = 0        # session-wide sub-agent concurrency (task/fleet/skills); 0 = no limit (user config only)
+# max_subagent_concurrency = 0        # session-wide sub-agent concurrency (spawn_agents and skills); 0 = no limit (user config only)
 # max_parallel_writers = 0            # concurrent writers with non-overlapping write_paths; 0 = no limit, write claims keep writers apart (user config only)
 # max_side_sessions = 0              # side conversations open at once; 0 = no limit (user config only)
 # max_provider_retries = 10          # retries of a failed provider connection before the turn stops; 0 = keep trying until cancelled (user config only)
@@ -949,15 +949,18 @@ and `PreCompact` fire in every agent a session runs. Each fires under a
 | Executor | `<session>` |
 | Planner | `<session>:planner` |
 | Guardian | `<session>:guardian` |
-| `task`, `read_only_task`, `parallel_tasks`, `fleet`, `run_skill`, `read_only_skill` children | `<session>:subagent:<call>` |
+| `spawn_agents`, `run_skill`, `read_only_skill` children | `<session>:subagent:<call>` |
 | `reasonix review` | a fresh id per run |
 
 `/new` or a branch switch moves every child to the new id along with the parent.
 
 `SubagentStart` and `SubagentStop`:
 
-- bracket a foreground `task` call only; `read_only_task`, `parallel_tasks`,
-  `fleet`, skill children and background tasks fire neither;
+- bracket any foreground call that dispatches sub-agents — `spawn_agents`,
+  `run_skill`, `read_only_skill` — decided by the call's delegation profile
+  rather than its tool name;
+- do not fire for a `run_in_background` call: it returns a job id at once, so
+  the child's end is reported by the job, not inside this turn;
 - carry the call's id as `callId`, so a consumer can pair them;
 - `SubagentStop` fires on every end: answer, failure, cancel or refusal;
 - neither can block: exit 2 only warns.
@@ -2283,41 +2286,39 @@ Subagent skills inherit the executor model by default. Set `subagent_model` to
 run them on another configured model, or use `subagent_models` to override only
 specific skills such as `review` or `security_review`.
 
-Subagents delegate in layers: the root is depth 0, and `max_subagent_depth`
-(default 8, a stop against a model delegating to itself without bound; 0 removes
-it, 1 is the single-layer boundary) is the deepest layer with recursive tools.
-`max_subagent_concurrency` and `max_parallel_writers` default to 0, no limit:
-write claims, not a count, keep writers apart. A project's `reasonix.toml`
+`spawn_agents` is one layer deep in practice: a child gets `read_file`,
+`write_file` and `bash`, and none of the delegation tools, so it cannot spawn
+another. `max_subagent_depth` (default 8, a stop against a model delegating to
+itself without bound; 0 removes it, 1 is the single-layer boundary) remains the
+gate for the paths where a child does receive a delegation tool — a custom skill
+whose `allowed-tools` names one. `max_subagent_concurrency` and
+`max_parallel_writers` default to 0, no limit. A project's `reasonix.toml`
 cannot set any of the three. A 429 under heavy parallelism is retried with
 backoff and `Retry-After`.
 
-Use `read_only_task` when planning needs isolated, deeper research without
-granting write-capable delegation. Use `read_only_skill` when the same need is
-best expressed through an existing skill. Both run ephemeral read-only
-subagents with only read-only research tools plus safe foreground bash, return
-only the final answer, and do not create resumable subagent transcripts.
-Read-only nested delegation may be available until `max_subagent_depth` is
-reached, but writer-capable `task` / `run_skill` remain unavailable inside these
-read-only child registries. Execution settings share one tool surface: call
-`use_capability` for `read_only_skill` and other optional tools. Subsequent
-writer calls still pass through Permissions/Sandbox.
+`spawn_agents` runs in the foreground by default: the call returns once every
+task has finished, and a mid-turn message from the user waits for it. Set
+`run_in_background` for work that may take minutes — the call then returns a job
+id and a `sa_...` reference per child, and each result arrives as a later turn.
+Read one while it runs, or after, with `read_subagent_result`.
 
-Every strict read-only child is built through one shared construction
-pairing — `RunReadOnlySubAgentWithSession` / `NewReadOnlyAgent` — which marks
-the child permanently read-only and applies a final registry filter. The filter
-removes writers, destructive MCP targets, readers from unauthorized servers,
-and every host-mutating tool. User-installed and project-configured servers are
-authorized immediately. Eligible readers may still start on demand. These are
-the strict read-only entrances:
+`read_only_skill` runs an existing skill in an isolated read-only child: only
+read-only research tools plus safe foreground bash, returning only the final
+answer. Strict read-only children are built through one shared construction
+pairing — `RunReadOnlySubAgentWithSession` / `NewReadOnlyAgent` — which marks the
+child permanently read-only and applies a final registry filter.
+
+The final registry filter removes writers, destructive MCP targets, readers from
+unauthorized servers, and every host-mutating tool. User-installed and
+project-configured servers are authorized immediately. Eligible readers may
+still start on demand. These are the strict read-only entrances:
 
 | Entrance | Purpose |
 | --- | --- |
-| `read_only_task` | Isolated read-only research child from the main session |
-| `parallel_tasks` (read-only) | Concurrent read-only research children |
-| `fleet` with `read_only: true` | Parallel profile-aware batch (forced read-only per item) |
-| `read_only_skill` | The same isolation driving an existing skill |
+| `read_only_skill` | An existing skill run in an isolated read-only child |
 | `reasonix review` (CLI) | Read-only review of a diff or branch |
 | Desktop preview/review subagents | Read-only desktop analysis surfaces |
+| Side conversations | A read-only question asked beside the main session |
 
 `reasonix review` treats the checkout it reviews as untrusted input and runs
 only your own configuration:
@@ -2339,26 +2340,19 @@ only your own configuration:
 
 The model and provider still resolve from the merged config, as in a session.
 
-In persisted sessions, `parallel_tasks` and `fleet` return a bounded preview
-plus one `Subagent reference` per completed child instead of concatenating every
-full answer into a truncation-prone tool result. The parent can call
-`read_subagent_result` with that reference and page by `offset_bytes`; results
-are scoped to the current conversation lineage and workspace. Headless runs
-without a persisted parent session remain ephemeral and receive fair bounded
-previews, but cannot mint durable references.
+In a persisted session, `spawn_agents` returns a bounded preview plus one
+`ref` per child instead of concatenating every full answer into a
+truncation-prone tool result. The parent can call `read_subagent_result` with
+that reference and page by `offset_bytes`; results are scoped to the current
+conversation lineage and workspace. A headless run without a persisted parent
+session stays ephemeral: its child gets the preview but no durable reference.
 
-A sub-agent that is still running can be sent guidance:
-
-- The model calls `task` with `task_id` set to the sub-agent's `sa_...` reference
-  and the guidance as `prompt`. You send it from Settings or the sub-agent's view.
-- The sub-agent reads it at its next tool call, framed as coming from the
-  delegating session (or from you). Its own approvals still apply.
-- If the sub-agent has already finished, `task_id` continues its transcript
-  exactly as `continue_from` does.
-- `max_subagent_steer_bytes` and `max_subagent_steers_per_minute` bound one
-  message and the rate (user config only; Settings > Tools > Guidance to running
-  sub-agents; `0` lifts a limit).
-- Guidance cannot be sent from a paired device.
+A running sub-agent cannot be given further instructions: there is no steering
+channel to it. Its conversation is readable from the sub-agent view while it
+runs, and a finished child's transcript is what `read_subagent_result` pages.
+Mid-turn guidance you type reaches the **parent** turn at its next tool
+boundary — which for a foreground `spawn_agents` call is after it returns, one
+more reason to use `run_in_background` for long work.
 
 The interactive two-model Planner uses a dedicated construction path
 (`NewPlannerAgent`): it still blocks bash, file writers, and ordinary writers,
@@ -2373,17 +2367,18 @@ stable proxy, so an `auto_start=false` or destructive capability discovered by
 the Planner remains callable by capability ID after handoff. Planner and
 Executor ledgers/audits stay isolated and only the Host connection is shared.
 
-Ordinary `task` / `fleet` sub-agents also get the same fixed proxy (session-
-shared Host and connections, per-agent frontend/ledger) and may call installed
-or project-configured MCP without `readOnlyHint`. Those calls use the trusted
-MCP permission path (live authorization plus explicit deny only); writer and
-destructive calls are still serialized, recorded as mutations, and subject to
-Delivery evidence/lease guards rather than Planner handoff. Strict
-`read_only_task` / `read_only_skill` / review sub-agents share the stable proxy
-schema and connection reuse but keep the strict execution gate
-(`authorized && readOnlyHint && !destructiveHint`). Profile `allowed-tools`
-MCP names convert to capability-id allowlists on the proxy; children never
-inherit dynamic `mcp__*` schemas.
+A writer-capable skill child that names MCP capability ids in its
+`allowed-tools` gets a restricted frontend for the same fixed proxy
+(session-shared Host and connections, per-agent ledger); writer and destructive
+calls there are still serialized, recorded as mutations, and subject to
+Delivery evidence/lease guards rather than Planner handoff. `read_only_skill`
+and review sub-agents share the stable proxy schema and connection reuse but
+keep the strict execution gate (`authorized && readOnlyHint &&
+!destructiveHint`). A `spawn_agents` child gets **no** MCP at all: its tool set
+is exactly `read_file` / `write_file` / `bash`, so neither direct `mcp__*`
+schemas nor `use_capability` reach it. Profile `allowed-tools` MCP names convert
+to capability-id allowlists on the proxy; children never inherit dynamic
+`mcp__*` schemas.
 
 Inside a strict child, `use_capability` re-checks the resolved target before
 commit/permission/hooks/execution. An unconnected eligible MCP reader may start

@@ -27,17 +27,6 @@ func TestSubagentResultToolContractIsStableAndReadOnly(t *testing.T) {
 	}
 }
 
-func TestSplitSubagentRunResultDoesNotRewriteEphemeralAnswer(t *testing.T) {
-	ephemeral := "Research notes\n\nFinal answer:\nkeep this heading and everything before it"
-	if answer, ref := splitSubagentRunResult(ephemeral); answer != ephemeral || ref != "" {
-		t.Fatalf("ephemeral answer was treated as a persisted envelope: answer=%q ref=%q", answer, ref)
-	}
-	persisted := "Subagent reference: sa_test\n\nFinal answer:\nanswer only"
-	if answer, ref := splitSubagentRunResult(persisted); answer != "answer only" || ref != "sa_test" {
-		t.Fatalf("persisted envelope was not split: answer=%q ref=%q", answer, ref)
-	}
-}
-
 func TestSubagentResultToolPagesOnUTF8Boundaries(t *testing.T) {
 	workspace := testenv.TempDir(t)
 	store := NewSubagentStore(testenv.TempDir(t))

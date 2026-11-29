@@ -22,6 +22,8 @@ import (
 // means subagent skills are unavailable in this session (they error rather than
 // silently inlining, which would lose the isolation the author asked for).
 type SubagentRunOptions struct {
+	// Refused by the boot runner: a subagent skill always starts fresh. They
+	// stay so a caller that sets one gets that refusal, not a silent restart.
 	ContinueFrom string
 	ForkFrom     string
 	// HostInitiated marks an explicit controller entry point such as
@@ -78,8 +80,7 @@ func (*runSkillTool) Schema() json.RawMessage {
 "type":"object",
 "properties":{
   "name":{"type":"string","description":"Skill identifier as it appears in the pinned Skills index (e.g. 'explore', 'review'). Case-sensitive. Just the identifier, not the [🧬 subagent] tag."},
-  "arguments":{"type":"string","description":"Free-form arguments. For inline skills: appended as an 'Arguments:' line; the skill's own instructions decide how to use them. For subagent skills: REQUIRED — becomes the entire task the subagent receives."},
-  "continue_from":{"type":"string","description":"Continue a prior compatible subagent transcript in the current conversation context. Only valid for runAs=subagent skills. Pass only the 'sa_...' value from the prior result's 'Subagent reference: ...' line."}
+  "arguments":{"type":"string","description":"Free-form arguments. For inline skills: appended as an 'Arguments:' line; the skill's own instructions decide how to use them. For subagent skills: REQUIRED — becomes the entire task the subagent receives."}
 },
 "required":["name"]
 }`)
@@ -108,10 +109,10 @@ func (t *runSkillTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	}
 	sk = t.store.Prepare(sk)
 	rawArgs := strings.TrimSpace(p.Arguments)
-	opts := SubagentRunOptions{ContinueFrom: strings.TrimSpace(p.Continue), ForkFrom: strings.TrimSpace(p.Fork)}
-	if opts.ContinueFrom != "" && opts.ForkFrom != "" {
-		return "", fmt.Errorf("run_skill: continue_from and fork_from are mutually exclusive; pass only continue_from")
+	if p.Continue != "" || p.Fork != "" {
+		return "", fmt.Errorf("run_skill: a subagent skill always starts a fresh session, so continue_from and fork_from are not available; describe the whole task again")
 	}
+	opts := SubagentRunOptions{}
 
 	if sk.RunAs == RunSubagent {
 		if t.runner == nil {
@@ -125,9 +126,6 @@ func (t *runSkillTool) Execute(ctx context.Context, args json.RawMessage) (strin
 			return "", err
 		}
 		return tool.GuardSubagentHostDecisionText(out), nil
-	}
-	if opts.ContinueFrom != "" || opts.ForkFrom != "" {
-		return "", fmt.Errorf("run_skill: subagent continuation is only valid for runAs=subagent skills")
 	}
 	return RenderInvocation(sk, rawArgs), nil
 }
@@ -342,7 +340,7 @@ func (t *subagentSkillTool) Description() string { return t.description }
 
 func (t *subagentSkillTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"task":{"type":"string","description":` +
-		strconv.Quote(t.taskDesc) + `},"continue_from":{"type":"string","description":"Continue a prior compatible subagent transcript in the current conversation context. Pass only the 'sa_...' value from the prior result's 'Subagent reference: ...' line."}},"required":["task"]}`)
+		strconv.Quote(t.taskDesc) + `}},"required":["task"]}`)
 }
 
 func (t *subagentSkillTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
@@ -374,10 +372,10 @@ func (t *subagentSkillTool) Execute(ctx context.Context, args json.RawMessage) (
 	if t.runner == nil {
 		return "", fmt.Errorf("%s: no subagent runner is configured in this session", t.toolName)
 	}
-	opts := SubagentRunOptions{ContinueFrom: strings.TrimSpace(p.Continue), ForkFrom: strings.TrimSpace(p.Fork), MaxSteps: t.maxSteps}
-	if opts.ContinueFrom != "" && opts.ForkFrom != "" {
-		return "", fmt.Errorf("%s: continue_from and fork_from are mutually exclusive; pass only continue_from", t.toolName)
+	if p.Continue != "" || p.Fork != "" {
+		return "", fmt.Errorf("%s: a subagent skill always starts a fresh session, so continue_from and fork_from are not available; describe the whole task again", t.toolName)
 	}
+	opts := SubagentRunOptions{MaxSteps: t.maxSteps}
 	out, err := t.runner(ctx, sk, task, opts)
 	if err != nil {
 		return "", err

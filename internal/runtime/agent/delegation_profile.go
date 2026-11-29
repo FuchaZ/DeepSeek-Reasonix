@@ -10,6 +10,13 @@ import (
 
 // delegationProfile reports the sub-agents a call dispatches. A nil profile is
 // what says the call kept the work in this context.
+// delegatesSubagents reports whether this call hands work to child agents. The
+// delegation profile is the one place a dispatcher declares that, so every
+// caller asks here instead of matching tool names.
+func delegatesSubagents(t tool.Tool, args json.RawMessage) bool {
+	return t != nil && delegationProfile(t, args) != nil
+}
+
 func delegationProfile(t tool.Tool, args json.RawMessage) *event.Profile {
 	pr, ok := t.(interface {
 		ResolveProfile(json.RawMessage) *event.Profile

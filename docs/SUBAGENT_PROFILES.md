@@ -55,31 +55,25 @@ This is a real isolated subagent run, not prompt text inserted into the parent
 agent. The parent conversation retains the task and the child's final answer,
 not the child's full working context.
 
-The parent model can also select a profile at call time without listing profile
-names in the tool schema (prompt-cache stability):
+The parent model reaches a profile by name without the names appearing in a
+tool schema (prompt-cache stability): `run_skill` takes the identifier the
+pinned skills index lists, and the profile's body becomes the child's whole
+system prompt — no implicit concise default is stacked on top.
 
 ```text
-task(profile="doc-rewriter", prompt="rewrite docs/01.md", write_paths=["docs/01.md"])
-fleet(tasks=[
-  {profile="doc-rewriter", prompt="rewrite docs/01.md", write_paths=["docs/01.md"]},
-  {profile="doc-rewriter", prompt="rewrite docs/02.md", write_paths=["docs/02.md"]}
-])
+run_skill(name="doc-rewriter", arguments="rewrite docs/01.md")
 ```
 
-- `profile` on `task` / `fleet` items resolves a `runAs: subagent` Skill by name
-  (explicit names may call `invocation: manual` profiles).
-- The profile body becomes the **full** child system prompt — no implicit
-  concise default is stacked on top.
-- `write_paths` declares non-overlapping write targets so parallel writers can
-  share one workspace.
-- A writer that omits `write_paths` reserves nothing up front and holds only
-  the path it is writing (the default, `optimistic`). With `[agent] write_lease =
-  "strict"` in the user config it claims the whole workspace instead,
-  serializing against every other writer claim.
-- In `fleet`, multiple whole-workspace claims or any path overlap fail
-  preflight and start nothing.
-- Session defaults: `agent.max_subagent_concurrency = 6`,
-  `agent.max_parallel_writers = 3` (both configurable 1–32; writers ≤ total).
+- A `runAs: subagent` skill runs in its own child loop with the skill's
+  `allowed-tools`, and only its final answer returns to the parent.
+- `read_only_skill` does the same with the strict read-only tool set, for
+  planning or research that must not write.
+- `spawn_agents` is the batch entry point: one call, 1–8 independent tasks, each
+  in a fresh session with `read_file`/`write_file`/`bash`. It runs in the
+  foreground by default; `run_in_background` returns at once with a job id per
+  child and delivers each result as a later turn.
+- Session defaults: `agent.max_subagent_concurrency` and
+  `agent.max_parallel_writers` are 0 (no limit) unless you set them.
 
 For scripts and other headless use, choose an explicit command:
 
@@ -171,10 +165,9 @@ lowest priority:
 
 1. per-profile entries in `agent.subagent_models` and
    `agent.subagent_efforts`;
-2. this call's `model` / `effort` arguments on `task` or `fleet`;
-3. the profile's `model` and `effort` frontmatter;
-4. `agent.subagent_model` and `agent.subagent_effort` defaults;
-5. the configured executor/default model and its default effort.
+2. the profile's `model` and `effort` frontmatter;
+3. `agent.subagent_model` and `agent.subagent_effort` defaults;
+4. the configured executor/default model and its default effort.
 
 For example:
 

@@ -1,41 +1,20 @@
 package delegation
 
-import (
-	"strings"
-	"testing"
+import "testing"
 
-	"reasonix/internal/contract/event"
-)
-
-type idCapture struct{ ids []string }
-
-func (c *idCapture) Emit(e event.Event) {
-	if e.Kind == event.ToolDispatch {
-		c.ids = append(c.ids, e.Tool.ID)
+// A child's tool id must be namespaced once, even when two layers name it: the
+// doubled prefix would stop a frontend's dispatch-to-result matching from
+// finding the call it belongs to.
+func TestNamespaceToolIDIsIdempotent(t *testing.T) {
+	once := namespaceToolID("call-1/0", "tool-a")
+	if once != "call-1/0/tool-a" {
+		t.Fatalf("namespaced id = %q", once)
 	}
-}
-
-// A sub-agent's tool ids are namespaced once, by the sink that knows which
-// child it wraps. Wrapping twice prefixes the id twice, so it no longer starts
-// with its parent's and every consumer matching on that prefix reads the call
-// as top-level.
-func TestNestedSinkNamespacesToolIDsExactlyOnce(t *testing.T) {
-	const subID = "call_parent/sub-1"
-	cap := &idCapture{}
-
-	once := subSinkFor(subID, cap)
-	once.Emit(event.Event{Kind: event.ToolDispatch, Tool: event.Tool{ID: "call_child", Name: "grep"}})
-
-	twice := subSinkFor(subID, subSinkFor(subID, cap))
-	twice.Emit(event.Event{Kind: event.ToolDispatch, Tool: event.Tool{ID: "call_child", Name: "grep"}})
-
-	if len(cap.ids) != 2 {
-		t.Fatalf("captured %d dispatches, want 2", len(cap.ids))
+	twice := namespaceToolID("call-1/0", namespaceToolID("call-1/0", "tool-a"))
+	if twice != once {
+		t.Fatalf("re-namespacing changed the id: %q -> %q", once, twice)
 	}
-	if want := subID + "/call_child"; cap.ids[0] != want {
-		t.Fatalf("single wrap = %q, want %q", cap.ids[0], want)
-	}
-	if strings.Count(cap.ids[1], subID) != 1 {
-		t.Fatalf("double wrap repeated the parent prefix: %q", cap.ids[1])
+	if got := namespaceToolID("", "tool-a"); got != "tool-a" {
+		t.Fatalf("an empty parent rewrote the id: %q", got)
 	}
 }

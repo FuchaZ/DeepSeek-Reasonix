@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,6 +63,24 @@ type RunOutput struct {
 	Wrote  []string
 }
 
+// RunHandle is what Start returns: the durable reference and the child's name,
+// plus Done, which closes when this process stops executing the child. The
+// answer is read back through Ref, not from this struct — a background run is
+// finished long after the call that started it returned.
+type RunHandle struct {
+	Ref  string
+	Name string
+	Done <-chan struct{}
+
+	// store, parent and root are what the answer is scoped to; the job reads it
+	// back through the same ownership check any other reader goes through.
+	store  *SubagentStore
+	parent string
+	root   string
+	out    io.Writer
+	outSet chan struct{}
+}
+
 func (r *Runner) steps(own int) int {
 	steps := r.MaxSteps
 	if steps > 0 {
@@ -91,14 +110,114 @@ func (r *Runner) Run(ctx context.Context, spec RunSpec) (RunOutput, error) {
 	if strings.TrimSpace(spec.Task) == "" {
 		return RunOutput{}, fmt.Errorf("task is required")
 	}
-	childDepth := agent.SubagentDepth(ctx) + 1
-	if childDepth > r.MaxDepth {
-		return RunOutput{}, fmt.Errorf("sub-agents cannot start more sub-agents here (max_subagent_depth=%d)", r.MaxDepth)
+	ctx = agent.BindTaskImages(ctx, spec.Task)
+	prep, err := r.prepareRun(ctx, spec)
+	if err != nil {
+		return RunOutput{}, err
+	}
+	return r.run(ctx, prep, nil)
+}
+
+// Start asks for a child run and returns its handle without waiting for the
+// child: the run is still executing, and its answer is read back later through
+// the store's reference. It returns an error only when the run cannot be opened
+// (no tools, no store, depth exceeded), never when the child itself fails —
+// that arrives through JobWait.
+func (r *Runner) Start(ctx context.Context, spec RunSpec) (RunHandle, error) {
+	if strings.TrimSpace(spec.Task) == "" {
+		return RunHandle{}, fmt.Errorf("task is required")
 	}
 	ctx = agent.BindTaskImages(ctx, spec.Task)
+	prep, err := r.prepareRun(ctx, spec)
+	if err != nil {
+		return RunHandle{}, fmt.Errorf("sub-agent: %w", err)
+	}
+	if prep.run.Ref == "" {
+		prep.run.Release()
+		return RunHandle{}, fmt.Errorf("a background sub-agent needs a persisted parent session to report back to")
+	}
+	h := &RunHandle{
+		Ref: prep.run.Ref, Name: prep.name,
+		store: r.Store, parent: agent.ParentSession(ctx), root: r.WorkspaceRoot,
+		outSet: make(chan struct{}),
+	}
+	h.Done = r.startBackground(ctx, prep, h)
+	return *h, nil
+}
+
+// startBackground runs the prepared child off the turn's cancellation. The job
+// sets the writer before the child's first step, so the run waits on that
+// handoff instead of racing it.
+func (r *Runner) startBackground(ctx context.Context, prep *runPrepare, h *RunHandle) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-h.outSet
+		// The job's context is what ends this run; the turn that started it must
+		// not cut it short, so only what the turn resolved is carried forward.
+		jobCtx := agent.CarryComposition(ctx, context.Background())
+		_, _ = r.run(jobCtx, prep, h.out)
+	}()
+	return done
+}
+
+// SetJobWriter attaches the job's output buffer to a background run. It is
+// called once, right after the job exists.
+func (h *RunHandle) SetJobWriter(w io.Writer) {
+	if h == nil {
+		return
+	}
+	h.out = w
+	select {
+	case <-h.outSet:
+	default:
+		close(h.outSet)
+	}
+}
+
+// Answer reads a finished background child's answer through the same ownership
+// check every other reader goes through, so a job cannot show one
+// conversation's answer to another.
+func (h *RunHandle) Answer() (string, error) {
+	if h == nil || h.store == nil {
+		return "", fmt.Errorf("sub-agent result storage is not available")
+	}
+	answer, status, err := h.store.ReadResult(h.Ref, h.parent, h.root)
+	if err != nil {
+		return "", err
+	}
+	return string(status) + "\n" + answer, nil
+}
+
+// runPrepare is everything a child run needs that can be decided before the
+// child starts: its provider, tool set, prefix, and durable run record. Splitting
+// it out is what lets the background path hand a ref to the caller before the
+// child has produced anything.
+type runPrepare struct {
+	spec       RunSpec
+	readOnly   bool
+	subReg     *tool.Registry
+	prov       provider.Provider
+	price      *provider.Pricing
+	window     int
+	modelRef   string
+	effortRef  string
+	system     string
+	childDepth int
+	opts       agent.Options
+	name       string
+	run        *SubagentRun
+	out        io.Writer
+}
+
+func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, error) {
+	childDepth := agent.SubagentDepth(ctx) + 1
+	if childDepth > r.MaxDepth {
+		return nil, fmt.Errorf("sub-agents cannot start more sub-agents here (max_subagent_depth=%d)", r.MaxDepth)
+	}
 	prov, price, window, modelRef, effortRef, err := r.runtimeFor(ctx, spec)
 	if err != nil {
-		return RunOutput{}, fmt.Errorf("sub-agent model: %w", err)
+		return nil, fmt.Errorf("sub-agent model: %w", err)
 	}
 	readOnly := spec.ReadOnly || agent.PlanModeFromContext(ctx)
 	var subReg *tool.Registry
@@ -112,40 +231,56 @@ func (r *Runner) Run(ctx context.Context, spec RunSpec) (RunOutput, error) {
 		subReg = agent.SubagentToolRegistryForDepthWithRuntime(r.Registry, baseTools(spec.Tools), childDepth, r.MaxDepth, r.CapRuntime)
 	}
 	if subReg.Len() == 0 {
-		return RunOutput{}, fmt.Errorf("sub-agent has no tools available")
+		return nil, fmt.Errorf("sub-agent has no tools available")
 	}
 	system := firstNonEmpty(spec.SystemPrompt, r.SystemPrompt)
 	system = agent.ChildCompositionPrompt(ctx, system)
 	run, err := r.prepare(ctx, spec, system, subReg, modelRef, effortRef)
 	if err != nil {
-		return RunOutput{}, err
+		return nil, err
 	}
-	defer run.Release()
 	if err := agent.BindChildComposition(ctx, run.Session, false); err != nil {
-		return RunOutput{}, err
-	}
-	if err := r.Store.MarkRunning(run); err != nil {
-		return RunOutput{}, err
+		run.Release()
+		return nil, err
 	}
 	opts := r.RunOptions(ctx, r.steps(spec.MaxSteps), price, window, childDepth)
 	if r.Identity != nil {
 		opts.ModelRef, _ = r.Identity(modelRef, effortRef)
 	}
+	return &runPrepare{
+		spec: spec, readOnly: readOnly, subReg: subReg, prov: prov, price: price, window: window,
+		modelRef: modelRef, effortRef: effortRef, system: system, childDepth: childDepth,
+		opts: opts, name: firstNonEmpty(spec.Name, spec.Title, "task"), run: run,
+	}, nil
+}
+
+// run executes a prepared child and records its terminal state. out is where
+// live progress lines go for a background run (the job's own buffer); nil for a
+// foreground one, whose progress rides the event stream only.
+func (r *Runner) run(ctx context.Context, prep *runPrepare, out io.Writer) (RunOutput, error) {
+	defer prep.run.Release()
+	if err := r.Store.MarkRunning(prep.run); err != nil {
+		return RunOutput{}, err
+	}
 	parentID, parent, _, _ := agent.CallContext(ctx)
 	childCtx := agent.WithUserImages(ctx, agent.SubagentImageCandidates(ctx))
 	runChild := agent.RunSubAgentWithSession
-	if readOnly {
+	if prep.readOnly {
 		runChild = agent.RunReadOnlySubAgentWithSession
 	}
-	answer, err := runChild(childCtx, prov, subReg, run.Session, agent.SubagentImageNote(ctx)+spec.Task, opts, childSink(parentID, spec.Index, parent))
+	profile := &event.Profile{Name: prep.name, Model: prep.opts.ModelRef, Effort: prep.opts.RequestEffort}
+	tracker := newProgressTracker(parent, childProgressID(parentID, prep.spec.Index), parentID, profile)
+	tracker.journal = out
+	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+prep.spec.Task, prep.opts, newChildSink(parent, tracker))
+	tracker.finish(ctx.Err() != nil, err)
 	if err != nil {
-		return RunOutput{Ref: run.Ref}, joinErr(err, r.Store.SaveFailed(run))
+		return RunOutput{Ref: prep.run.Ref}, joinErr(err, r.Store.saveCancelledOrFailed(prep.run, ctx))
 	}
-	if err := r.Store.SaveCompleted(run); err != nil {
-		return RunOutput{Ref: run.Ref, Answer: answer}, err
+	if err := r.Store.SaveCompleted(prep.run); err != nil {
+		return RunOutput{Ref: prep.run.Ref, Answer: answer}, err
 	}
-	read, wrote := touchedPaths(run.Session.Snapshot())
-	return RunOutput{Ref: run.Ref, Answer: answer, Read: read, Wrote: wrote}, nil
+	read, wrote := touchedPaths(prep.run.Session.Snapshot())
+	return RunOutput{Ref: prep.run.Ref, Answer: answer, Read: read, Wrote: wrote}, nil
 }
 
 func (r *Runner) prepare(ctx context.Context, spec RunSpec, system string, subReg *tool.Registry, modelRef, effortRef string) (*SubagentRun, error) {
@@ -201,33 +336,4 @@ func joinErr(err, other error) error {
 		return err
 	}
 	return errors.Join(err, other)
-}
-
-type childEvents struct {
-	event.AuditForwarder
-	parentID string
-	prefix   string
-	parent   event.Sink
-}
-
-func childSink(parentID string, index int, parent event.Sink) event.Sink {
-	if parent == nil {
-		return event.Discard
-	}
-	return childEvents{AuditForwarder: event.AuditForwarder{Inner: parent}, parentID: parentID, prefix: parentID + "/" + strconv.Itoa(index), parent: parent}
-}
-
-func (s childEvents) Emit(e event.Event) {
-	switch e.Kind {
-	case event.ToolDispatch, event.ToolResult, event.ToolProgress:
-		e.Tool.ParentID = s.parentID
-		e.Tool.ID = namespaceToolID(s.prefix, e.Tool.ID)
-		e.Source = event.UsageSourceSubagent
-		s.parent.Emit(e)
-	case event.Usage:
-		if e.UsageSource == "" {
-			e.UsageSource = event.UsageSourceSubagent
-		}
-		s.parent.Emit(e)
-	}
 }

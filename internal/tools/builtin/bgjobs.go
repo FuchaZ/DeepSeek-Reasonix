@@ -51,7 +51,7 @@ type bashOutput struct{ noJobs }
 func (bashOutput) Name() string { return "bash_output" }
 
 func (bashOutput) Description() string {
-	return "Read new output from a background job started with bash(run_in_background=true) or task(run_in_background=true). Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time."
+	return "Read new output from a background job started with bash(run_in_background=true) or spawn_agents(run_in_background=true). Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time."
 }
 
 func (bashOutput) Schema() json.RawMessage {
@@ -224,7 +224,7 @@ type waitJob struct{ noJobs }
 func (waitJob) Name() string { return "wait" }
 
 func (waitJob) Description() string {
-	return "Block until background jobs finish, then return each job's status and final output/answer. Use to collect the result of a task(run_in_background) or bash(run_in_background) before continuing. Omit job_ids to wait for every running job."
+	return "Block until background jobs finish, then return each job's status and final output/answer. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job."
 }
 
 func (waitJob) Schema() json.RawMessage {

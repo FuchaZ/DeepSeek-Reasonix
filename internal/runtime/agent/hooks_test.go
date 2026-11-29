@@ -114,12 +114,20 @@ func (h *stubHooks) PostLLMCall(_ context.Context, reasoning string, turn int) s
 
 func (h *stubHooks) HasPostLLMCall() bool { return h.hasPostLLM }
 
+// okDelegatingTool is a tool that declares sub-agents through the delegation
+// profile, which is what the Subagent hook pair keys on — not its name.
+type okDelegatingTool struct{ okTool }
+
+func (okDelegatingTool) ResolveProfile(json.RawMessage) *event.Profile {
+	return &event.Profile{Name: "task", Count: 1}
+}
+
 // TestSubagentStopFiresForForegroundTask checks SubagentStop fires (with the
-// sub-agent's answer) when a foreground `task` call completes, but not for a
+// sub-agent's answer) when a foreground delegating call completes, but not for a
 // backgrounded one (which only returns a "started" handle and stops later).
 func TestSubagentStopFiresForForegroundTask(t *testing.T) {
 	reg := tool.NewRegistry()
-	reg.Add(okTool{name: "task"}) // stands in for the real task tool; returns "ok"
+	reg.Add(okDelegatingTool{okTool{name: "task"}})
 	h := &stubHooks{}
 	a := New(nil, reg, sessionstore.NewSession(""), Options{Hooks: h}, event.Discard)
 
@@ -143,6 +151,9 @@ func (scriptedTask) Name() string            { return "task" }
 func (scriptedTask) Description() string     { return "scripted sub-agent" }
 func (scriptedTask) Schema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
 func (scriptedTask) ReadOnly() bool          { return true }
+func (scriptedTask) ResolveProfile(json.RawMessage) *event.Profile {
+	return &event.Profile{Name: "task", Count: 1}
+}
 func (s scriptedTask) Execute(ctx context.Context, _ json.RawMessage) (string, error) {
 	return s.run(ctx)
 }
@@ -197,7 +208,7 @@ func TestSubagentStartPairsWithSubagentStop(t *testing.T) {
 	}
 
 	reg := tool.NewRegistry()
-	reg.Add(okTool{name: "task"})
+	reg.Add(okDelegatingTool{okTool{name: "task"}})
 	h := &stubHooks{}
 	a := New(nil, reg, sessionstore.NewSession(""), Options{Hooks: h}, event.Discard)
 	a.executeBatch(context.Background(), &a.turn, []provider.ToolCall{{Name: "task", Arguments: `{"run_in_background":true}`}})

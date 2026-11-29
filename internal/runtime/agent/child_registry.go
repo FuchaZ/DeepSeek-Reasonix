@@ -16,6 +16,7 @@ import (
 // cannot recurse, so depth-capped sub-agents keep it and can still read
 // playbooks even when they can no longer delegate.
 var subagentRecursiveTools = []string{
+	"spawn_agents",
 	"task",
 	"read_only_task",
 	"run_skill",
@@ -363,7 +364,7 @@ func ReadOnlySubagentToolRegistryForDepthWithRuntime(parent *tool.Registry, name
 	if childDepth >= NormalizeMaxSubagentDepth(maxDepth) {
 		exclude = append(exclude, subagentRecursiveTools...)
 	} else {
-		exclude = append(exclude, "task", "run_skill", "explore", "locate", "research", "review", "security_review")
+		exclude = append(exclude, "spawn_agents", "task", "run_skill", "explore", "locate", "research", "review", "security_review")
 	}
 	exclude = append(exclude, subagentJobTools...)
 	exclude = append(exclude, plannerNonResearchTools...)

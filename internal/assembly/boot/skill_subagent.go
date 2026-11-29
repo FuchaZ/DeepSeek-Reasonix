@@ -48,7 +48,7 @@ type skillSubagents struct {
 func (r *skillSubagents) systemPrompt(sk skill.Skill) string {
 	body := strings.TrimSpace(sk.Body)
 	if body == "" {
-		body = delegation.DefaultReadOnlyTaskSystemPrompt
+		body = delegation.DefaultSubagentSystemPrompt
 	}
 	return body + r.workspaceFacts()
 }

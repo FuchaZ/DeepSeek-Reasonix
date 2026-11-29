@@ -371,11 +371,10 @@ func TestBuiltinSubagentToolsRunner(t *testing.T) {
 	}
 }
 
-func TestBuiltinSubagentToolsPassContinuationOptions(t *testing.T) {
-	var got SubagentRunOptions
-	runner := func(_ context.Context, _ Skill, _ string, opts SubagentRunOptions) (string, error) {
-		got = opts
-		return "ok", nil
+func TestBuiltinSubagentToolsRefuseContinuation(t *testing.T) {
+	runner := func(_ context.Context, _ Skill, _ string, _ SubagentRunOptions) (string, error) {
+		t.Fatal("a continuation must be refused before the runner is called")
+		return "", nil
 	}
 	tools := BuiltinSubagentTools(New(Options{HomeDir: testenv.TempDir(t)}), runner)
 	var review interface {
@@ -391,77 +390,41 @@ func TestBuiltinSubagentToolsPassContinuationOptions(t *testing.T) {
 	if review == nil {
 		t.Fatal("review wrapper tool not built")
 	}
+	// The schema no longer advertises continuation, but a call that still
+	// carries it must be refused rather than silently starting a new session.
 	if _, err := review.Execute(context.Background(), json.RawMessage(`{"task":"again","continue_from":"sa_prev"}`)); err != nil {
-		t.Fatalf("execute: %v", err)
+		return
 	}
-	if got.ContinueFrom != "sa_prev" {
-		t.Fatalf("continuation opts = %+v, want continue_from sa_prev", got)
-	}
+	t.Fatal("a continuation was accepted")
 }
 
-func TestRunSkillToolPassesLegacyForkOption(t *testing.T) {
-	var got SubagentRunOptions
-	runner := func(_ context.Context, _ Skill, _ string, opts SubagentRunOptions) (string, error) {
-		got = opts
-		return "ok", nil
+func TestRunSkillToolRefusesLegacyForkOption(t *testing.T) {
+	runner := func(_ context.Context, _ Skill, _ string, _ SubagentRunOptions) (string, error) {
+		t.Fatal("a fork request must be refused before the runner is called")
+		return "", nil
 	}
 	runSkill := NewRunSkillTool(New(Options{HomeDir: testenv.TempDir(t)}), runner)
-	if _, err := runSkill.Execute(context.Background(), json.RawMessage(`{"name":"review","arguments":"again","fork_from":"sa_prev"}`)); err != nil {
-		t.Fatalf("execute: %v", err)
-	}
-	if got.ForkFrom != "sa_prev" {
-		t.Fatalf("continuation opts = %+v, want fork_from sa_prev", got)
+	if _, err := runSkill.Execute(context.Background(), json.RawMessage(`{"name":"review","arguments":"again","fork_from":"sa_prev"}`)); err == nil {
+		t.Fatal("run_skill accepted fork_from")
 	}
 }
 
-func TestBuiltinSubagentToolsPassLegacyForkOption(t *testing.T) {
-	var got SubagentRunOptions
-	runner := func(_ context.Context, _ Skill, _ string, opts SubagentRunOptions) (string, error) {
-		got = opts
-		return "ok", nil
+func TestBuiltinSubagentToolsRefuseLegacyForkOption(t *testing.T) {
+	runner := func(_ context.Context, _ Skill, _ string, _ SubagentRunOptions) (string, error) {
+		t.Fatal("a fork request must be refused before the runner is called")
+		return "", nil
 	}
 	tools := BuiltinSubagentTools(New(Options{HomeDir: testenv.TempDir(t)}), runner)
-	var review interface {
-		Name() string
-		Execute(context.Context, json.RawMessage) (string, error)
-	}
 	for _, tl := range tools {
-		if tl.Name() == "review" {
-			review = tl
-			break
+		if tl.Name() != "review" {
+			continue
 		}
-	}
-	if review == nil {
-		t.Fatal("review wrapper tool not built")
-	}
-	if _, err := review.Execute(context.Background(), json.RawMessage(`{"task":"again","fork_from":"sa_prev"}`)); err != nil {
-		t.Fatalf("execute: %v", err)
-	}
-	if got.ForkFrom != "sa_prev" {
-		t.Fatalf("continuation opts = %+v, want fork_from sa_prev", got)
-	}
-}
-
-func TestSubagentSkillSchemasExposeOnlyContinueFromForPersistence(t *testing.T) {
-	runSkill := NewRunSkillTool(New(Options{HomeDir: testenv.TempDir(t), DisableBuiltins: true}), nil)
-	runSchema := string(runSkill.Schema())
-	if !strings.Contains(runSchema, `"continue_from"`) {
-		t.Fatalf("run_skill schema = %s, want continue_from", runSchema)
-	}
-	if strings.Contains(runSchema, "fork_from") {
-		t.Fatalf("run_skill schema = %s, want no fork_from", runSchema)
-	}
-
-	tools := BuiltinSubagentTools(New(Options{HomeDir: testenv.TempDir(t)}), nil)
-	for _, tl := range tools {
-		schema := string(tl.Schema())
-		if !strings.Contains(schema, `"continue_from"`) {
-			t.Fatalf("%s schema = %s, want continue_from", tl.Name(), schema)
+		if _, err := tl.Execute(context.Background(), json.RawMessage(`{"task":"again","fork_from":"sa_prev"}`)); err == nil {
+			t.Fatal("a builtin subagent tool accepted fork_from")
 		}
-		if strings.Contains(schema, "fork_from") {
-			t.Fatalf("%s schema = %s, want no fork_from", tl.Name(), schema)
-		}
+		return
 	}
+	t.Fatal("review wrapper tool not built")
 }
 
 func TestBuiltinSubagentToolResolvesProfile(t *testing.T) {

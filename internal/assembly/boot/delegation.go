@@ -44,7 +44,7 @@ func (w roleWiring) delegation(in delegationInputs) (*delegation.Runner, *skillS
 		WorkspaceRoot: in.root,
 		MaxDepth:      in.sub.maxDepth,
 		MaxSteps:      in.maxSteps,
-		SystemPrompt:  delegation.DefaultReadOnlyTaskSystemPrompt,
+		SystemPrompt:  delegation.DefaultSubagentSystemPrompt,
 		Resolve:       in.sub.resolveProvider,
 		Identity:      in.sub.identity,
 		RunOptions:    w.skillRunOptions(in),

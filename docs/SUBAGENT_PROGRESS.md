@@ -7,10 +7,10 @@ reviewed: 2026-09-29
 
 # Local Sub-Agent Progress
 
-Status: **implemented** — per-child progress previews for local sub-agent runs
-(`task`, `read_only_task`, `parallel_tasks`, `fleet`) in the desktop app and the
-CLI, on top of the persisted transcripts and `read_subagent_result` (see
-[`CHECKPOINTS.md`](CHECKPOINTS.md) for the persistence model).
+Status: **implemented** — per-child progress previews for `spawn_agents` runs
+(and the subagent skills) in the desktop app, on top of the persisted transcripts
+and `read_subagent_result` (see [`CHECKPOINTS.md`](CHECKPOINTS.md) for the
+persistence model). The producer lives in `internal/runtime/delegation/progress.go`.
 
 ## Goal
 
@@ -29,7 +29,7 @@ provider-visible tool names:
 
 | Name | Payload |
 |---|---|
-| `reasonix.subagent.status` | exactly one of `queued`, `running`, `reasoning`, `responding`, `tool`, `retrying`, `completed`, `failed`, `cancelled` |
+| `reasonix.subagent.status` | exactly one of `running`, `reasoning`, `responding`, `tool`, `completed`, `failed`, `cancelled` |
 | `reasonix.subagent.reasoning` | bounded UTF-8 text delta (the child's thinking) |
 | `reasonix.subagent.text` | bounded UTF-8 text delta (the child's response preview) |
 | `reasonix.subagent.notice` | bounded UTF-8 text delta (the child's notices) |
@@ -40,43 +40,39 @@ Field conventions:
 - `Tool.Output` — the phase value (status) or a text delta (previews).
 - `Tool.Truncated` — set when this round's preview was truncated or merged.
 - `Tool.DurationMs` — the final duration, carried on terminal status events.
-- `Tool.ParentID` — follows the existing nesting relationship (empty for a
-  top-level `task`; the group call ID for `parallel_tasks`/`fleet` children).
+- `Tool.ParentID` — the spawning call's id, and empty for a child started with
+  no call context.
+- `Tool.Profile` — the model and effort the child started with, so a card can
+  say what the run actually used.
 
 ## Behavior
 
-State machine (emitted by the unified run chain in `RunProfileSpec`, shared by
-`task`, `read_only_task`, `parallel_tasks`, and `fleet` — no per-entry copies):
+State machine (emitted by `progressTracker` in `internal/runtime/delegation`):
 
-- Foreground runs start with `running`.
-- Background runs emit `queued` at registration and `running` once the job
-  acquires its execution slot.
-- `parallel_tasks`/`fleet` group cards get an explicit lifecycle of their own: `running` when children start and exactly one terminal after every child settles (`completed`, `cancelled` for cancellation/deadline, `failed` when any child failed or the call errored — including validation failures).
-- Frontends never infer group completion from the children observed so far, since background children dispatch asynchronously and a fast first child can finish before later ones appear.
-- The child's `Reasoning` / `Text` / `Notice` / `Retrying` events become the
-  corresponding preview channels; the child's real tool activity flips the
-  phase to `tool` while the nested tool cards render as before.
+- A run starts at `running`, moves to `reasoning` / `responding` / `tool` as the
+  child's own events arrive, and ends with exactly one terminal.
+- Each phase transition is emitted once; a repeat of the phase already sent
+  costs nothing, so a long run does not spam the stream.
+- The child's `Reasoning` / `Text` / `Notice` events become the corresponding
+  preview channels, each carrying at most the last 2 KiB; the child's real tool
+  activity flips the phase to `tool` while the nested tool cards render as
+  before.
+- A background (`run_in_background`) child emits the same previews through the
+  parent stream and also writes its phases to the job's output buffer, so the
+  job view shows what it is doing.
 - Every run emits exactly **one** terminal status: `completed` on success,
-  `cancelled` for context cancellation or deadline, `failed` for provider,
-  tool, storage, or panic errors. Pending previews are flushed synchronously
-  before the terminal; events arriving after the terminal are ignored.
+  `cancelled` for a cancelled context or deadline, `failed` for provider, tool,
+  storage, or panic errors. Events arriving after the terminal are ignored.
 
-Pacing and memory bounds (per parent task group):
+Bounds (per child):
 
-- One pending slot per (child, channel); previews merge for up to 250 ms before
-  one event is emitted, so deltas never accumulate unboundedly.
-- At most 32 non-terminal events/sec per group — phase transitions and content
-  previews share the same budget, round-robined across children so one hot
-  child cannot starve the others. Only the initial `queued`/`running` states
-  and the terminal event bypass the limit.
-- When the budget trims buffered content, the loss is flagged `Truncated` on
-  the next actually-emitted channel (or surfaced as a truncated notice at the
-  terminal flush), so frontends always learn that some preview was dropped.
-- Each child's unsent pending buffer is capped at 8 KiB total (notice is
-  dropped first, then reasoning, then text); overflow keeps a UTF-8-safe tail
-  and sets `Truncated`. The desktop retains per-channel preview caps (8 KiB
-  reasoning/text, 2 KiB notice); the CLI keeps 4 KiB reasoning/text tails for
-  `/verbose`.
+- A phase transition is emitted only when the phase differs from the one last
+  sent, so an idle child costs nothing and a busy one costs one event per real
+  transition rather than one per chunk.
+- Each preview chunk keeps only the last 2 KiB of what the child wrote, cut on
+  a UTF-8 boundary, so one long body cannot grow an event without bound.
+- Nothing is buffered between events, so a child that stops writing produces no
+  further events and no memory.
 
 What is **not** done:
 
@@ -96,7 +92,6 @@ What is **not** done:
 - Expanding the card shows isolated reasoning / response preview / notices —
   never mixed with ordinary tool output.
 - A background call that already returned its job id stays in the running state while child progress is non-terminal.
-- `parallel_tasks`/`fleet` group cards settle only from their own lifecycle terminal event, so neither a job-id result arriving before any child nor a fast first child finishing before later children dispatch can settle the group prematurely.
 - `completed` / `failed` / `cancelled` reuse the existing done / error /
   stopped visuals; after a terminal the card folds by default unless the user
   explicitly expanded it.

@@ -48,9 +48,12 @@ func metaFromSpec(ref string, status sessionstore.SubagentStatus, created, updat
 	}
 }
 
-const DefaultReadOnlyTaskSystemPrompt = `You are a read-only research sub-agent invoked by a parent coding agent.
-Use only the provided read-only tools to inspect code, docs, history, and safe shell output.
-Return a concise, self-contained final answer with the evidence the parent needs.`
+// DefaultSubagentSystemPrompt is the child prefix when no profile or skill body
+// supplies one. It states what the tool set is rather than guessing: a child may
+// be read-only or writer-capable, and a prompt that claims the narrower of the
+// two is how a writer was told to report instead of fix.
+const DefaultSubagentSystemPrompt = `You are a sub-agent invoked by a parent coding agent. Do only what the task asks, within the tools you were given.
+Return a concise, self-contained final answer: what you found or changed, the evidence the parent needs (file:line for claims about code), and anything you could not finish.`
 
 func childToolIdentityContext(ctx context.Context) context.Context {
 	ctx = tool.WithoutGoalTurnRecorder(ctx)
