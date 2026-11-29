@@ -5,6 +5,7 @@ import { fromHistory } from "../state/session";
 import type { AgentPort, HistoryMessage } from "../port/port";
 import type { SubagentRun } from "../port/subagent";
 import { delegateStateLabel } from "./delegation";
+import { StudioIcon } from "./StudioIcon";
 import { Transcript } from "./Transcript";
 import { AgentAvatar } from "./cards/SubagentGroup";
 
@@ -58,14 +59,25 @@ export function AgentRunView({ port, run, shown, onShowCall }: { port: AgentPort
   const items = task ? all.slice(1) : all;
   const status = info ? delegateStateLabel(info.state) : "";
   const call = info?.parentCall;
+  const job = info?.jobId;
+  // A background child is stopped through the job carrying it; the spawning
+  // call returned when that job started, so stopping the call reaches nothing.
+  const stop =
+    info?.state === "running"
+      ? job && port.cancelJob
+        ? () => void port.cancelJob(job).catch(() => {})
+        : call && port.stopToolCall
+          ? () => void port.stopToolCall(call).catch(() => {})
+          : undefined
+      : undefined;
   return (
     <div className="agentrun" data-state={info?.state}>
       <div className="agentrun-hd">
         <AgentAvatar name={run.name} />
         <span className="who">{run.name}</span>
         {info?.model && <span className="model">{info.model}</span>}
-        {info?.state === "running" && call && port.stopToolCall ? (
-          <button type="button" className="agentrun-stop" data-action="agent.stop" onClick={() => void port.stopToolCall(call).catch(() => {})}>{t("subagent.tab.stop")}</button>
+        {stop ? (
+          <button type="button" className="agentrun-stop" data-action="agent.stop" onClick={stop}>{t("subagent.tab.stop")}</button>
         ) : status && <span className="rt">{status}</span>}
       </div>
       {task && <TaskBlock task={task} open={taskOpen} onToggle={() => setTaskOpen((was) => !was)} />}

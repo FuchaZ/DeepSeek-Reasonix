@@ -14,6 +14,8 @@ export interface SubagentRun {
   state: SubagentState;
   /** The transcript tool call that spawned the run. */
   parentCall?: string;
+  /** The background job carrying a running run; absent for a foreground one. */
+  jobId?: string;
   startedAt: number;
   updatedAt: number;
 }

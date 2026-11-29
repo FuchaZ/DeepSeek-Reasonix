@@ -150,7 +150,7 @@ allow = ["Bash(go test:*)"]                  # never prompted
 
 [peers]
 # enabled = true               # your sessions on this machine can message each other; unpaired messages wait for the receiving session's user to approve them; also a switch in Settings, applied at the next turn (user config only)
-# dispatch = true              # the model may hand a task to a session in another of your projects, via dispatch_to_project (the session it opens sends its final answer back on its own), and ask you to open folders as projects with open_projects (one card lists every path; nothing is added or trusted until you approve it, and no mode answers it for you, except the open_nested switch below); needs enabled; turning it on is your consent for those sessions' tasks and replies, no card, and a project in your sidebar you have not decided about is trusted by being named; the opened session keeps the sender's model, preset, approval mode and planning, so a YOLO sender opens a YOLO session that answers the target project's ask rules too (deny rules still hold) (user config only)
+# dispatch = true              # the model may hand a task to a session in another of your projects, via dispatch_to_project (the session it opens sends its final answer back on its own), and ask you to open folders as projects with open_projects (one card lists every path; nothing is added or trusted until you approve it, and no mode answers it for you, except the open_nested switch below); needs enabled; turning it on is your consent for those sessions' tasks and replies, no card, and a project in your sidebar you have not decided about is trusted by being named; the opened session keeps the sender's model, approval mode and planning (across projects it runs that project's default preset instead of the sender's bound one), so a YOLO sender opens a YOLO session that answers the target project's ask rules too (deny rules still hold) (user config only)
 # max_dispatch_depth = 1       # how many sessions deep a dispatch may chain; 0 removes the ceiling (user config only)
 # max_dispatched_sessions = 8  # sessions one session may keep open from its dispatches; 0 removes the ceiling (user config only)
 # open_nested = false          # open_projects adds folders inside the session's own workspace without a card; also a switch in Settings (user config only)
@@ -2638,8 +2638,10 @@ That list is optional for dispatch and is not workspace trust; releasing a
 project skips incoming-message consent, not tool permissions or sandbox rules.
 You can revoke a released project there.
 
-A newly dispatched session inherits the sender's model, preset, approval mode
-and planning mode.
+A newly dispatched session inherits the sender's model, approval mode and
+planning mode. A dispatch into another project runs that project's default
+agent preset instead of the sender's bound one; the tool result names the
+preset the new session got.
 
 In particular, a YOLO sender opens a YOLO session: the target
 project's `ask` permission rules are auto-allowed in that mode, while `deny`

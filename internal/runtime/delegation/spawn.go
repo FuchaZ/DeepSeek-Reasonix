@@ -173,23 +173,6 @@ func (s *Spawner) background(ctx context.Context, tasks []spawnTask) (string, er
 		h := handle
 		job := jm.StartForSession(session, "subagent", title, func(jobCtx context.Context, w io.Writer) (string, error) {
 			h.SetJobWriter(jobCtx, w)
-			// A child's work is a transcript and tool calls, none of which is
-			// job output, so without this heartbeat a busy child reads as
-			// silent and the manager warns it has stalled.
-			hb, stopHB := context.WithCancel(jobCtx)
-			defer stopHB()
-			go func() {
-				t := time.NewTicker(subagentHeartbeat)
-				defer t.Stop()
-				for {
-					select {
-					case <-hb.Done():
-						return
-					case <-t.C:
-						jobs.NoteProgress(jobCtx, 0)
-					}
-				}
-			}()
 			select {
 			case <-h.Done:
 				return h.Answer()

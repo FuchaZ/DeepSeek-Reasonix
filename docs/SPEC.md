@@ -761,13 +761,13 @@ A child inherits nothing implicitly. What it receives is exactly this:
 
 | Given to the child | Where it comes from |
 | --- | --- |
-| System prompt | `DefaultTaskSystemPrompt`, `DefaultReadOnlyTaskSystemPrompt`, or the profile body — nothing else is composed into it |
+| System prompt | `DefaultSubagentSystemPrompt`, or the profile body — nothing else is composed into it |
 | Workspace root | `<workspace-context>` on the first user turn |
 | The task text | the user turn itself |
 | Completion contract | appended to a writer's task turn (§3.11) |
 | Delegation guidance | `<subagent-context>` on a nested child's fresh session |
 | Plan-mode marker, reasoning/response language | run options, when set |
-| A prior transcript | only via `continue_from` / `fork_from` |
+| A prior transcript | none — every child starts fresh; `continue_from` / `fork_from` are refused |
 | A dependency's final answer | `<upstream-results>` on the first user turn, only for a fleet item that declared `depends_on` (§3.14) |
 
 Not inherited, by construction: `REASONIX.md`, `AGENTS.md`, `CLAUDE.md`, project

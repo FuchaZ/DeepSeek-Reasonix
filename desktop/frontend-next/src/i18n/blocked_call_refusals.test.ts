@@ -29,6 +29,21 @@ it("fills a refusal's detail slot from the host's cause", () => {
   const reason = toolRefusalReason(tool);
   expect(reason).toContain("目标项目不可用");
   expect(reason).not.toContain("{detail}");
+  expect(toolErrorDetail(tool)).toBe("");
+});
+
+it("leaves no placeholder on an older card whose cause was not stored", () => {
+  localStorage.setItem(STORAGE, "zh");
+  boot();
+  const tool = {
+    name: "dispatch_to_project",
+    args: {},
+    err: "raw English wording",
+    refusalCode: "dispatch.failed",
+  } as unknown as Tool;
+  const reason = toolRefusalReason(tool);
+  expect(reason).toContain("没能在那个项目里打开会话");
+  expect(reason).not.toContain("{detail}");
 });
 
 describe("calls the host stops before they run", () => {

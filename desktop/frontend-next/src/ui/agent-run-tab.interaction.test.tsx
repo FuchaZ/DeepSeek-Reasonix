@@ -138,6 +138,17 @@ describe("the sub-agent tab's frame", () => {
     expect(screen.queryByRole("button", { name: "停止子代理" })).toBeNull();
   });
 
+  it("stops a background run through its job, not the call that already returned", async () => {
+    const { port } = reader([page([say("working", 1)], 0, { live: false, run: run({ parentCall: "call-9", jobId: "subagent-7" }) })]);
+    const cancelJob = vi.fn(async () => {});
+    const stopToolCall = vi.fn(async () => {});
+    Object.assign(port, { cancelJob, stopToolCall });
+    render(<AgentRunView port={port} run={{ ref: "sa_1", name: "audit" }} shown />);
+    fireEvent.click(await screen.findByRole("button", { name: "停止子代理" }));
+    expect(cancelJob).toHaveBeenCalledWith("subagent-7");
+    expect(stopToolCall).not.toHaveBeenCalled();
+  });
+
   it("goes back to the group in the conversation by the spawning call", async () => {
     const { port } = reader([page([say("working", 1)], 0, { live: false, run: run({ parentCall: "call-9", state: "completed" }) })]);
     const onShowCall = vi.fn();

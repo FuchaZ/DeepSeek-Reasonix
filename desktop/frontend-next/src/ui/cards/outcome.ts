@@ -25,14 +25,17 @@ export function toolFailureLabel(tool: Tool): string {
 // What the host's refusal code means, in the reader's language; empty when the
 // code has no wording here and the kernel's own sentence is all there is.
 export function toolRefusalReason(tool: Tool): string {
-  const params = tool.refusalDetail ? { detail: tool.refusalDetail } : undefined;
-  const reason = tool.refusalCode ? say({ code: tool.refusalCode, params }, "") : "";
+  // An empty detail still answers the template: an older card without a cause
+  // must not render the literal placeholder.
+  const reason = tool.refusalCode ? say({ code: tool.refusalCode, params: { detail: tool.refusalDetail ?? "" } }, "") : "";
   return tool.workspaceLease ? [reason, workspaceLeaseDetail(tool.workspaceLease)].filter(Boolean).join(" · ") : reason;
 }
 
 // These codes carry a complete user-facing refusal; the raw message is for logs.
 export function toolErrorDetail(tool: Tool): string {
   switch (tool.refusalCode) {
+    case "dispatch.failed":
+    case "peer.send_failed":
     case "workspace.target_access_unconfigured":
     case "workspace.read_forbidden":
     case "workspace.read_outside_scope":

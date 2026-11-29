@@ -28,8 +28,10 @@ type subagentRunView struct {
 	State  string `json:"state"`
 	// ParentCall is the transcript tool call that spawned the run.
 	ParentCall string `json:"parentCall,omitempty"`
-	StartedAt  int64  `json:"startedAt"` // unix milliseconds
-	UpdatedAt  int64  `json:"updatedAt"`
+	// JobID is the background job to stop; empty for a foreground run.
+	JobID     string `json:"jobId,omitempty"`
+	StartedAt int64  `json:"startedAt"` // unix milliseconds
+	UpdatedAt int64  `json:"updatedAt"`
 }
 
 type subagentTranscriptView struct {
@@ -43,7 +45,7 @@ type subagentTranscriptView struct {
 
 func subagentRunOf(r delegation.RunInfo) subagentRunView {
 	return subagentRunView{
-		Ref: r.Ref, Name: r.Name, Kind: r.Kind, Model: r.Model, Effort: r.Effort, State: string(r.State), ParentCall: r.ParentToolCallID,
+		Ref: r.Ref, Name: r.Name, Kind: r.Kind, Model: r.Model, Effort: r.Effort, State: string(r.State), ParentCall: r.ParentToolCallID, JobID: r.JobID,
 		StartedAt: r.StartedAt.UnixMilli(), UpdatedAt: r.UpdatedAt.UnixMilli(),
 	}
 }

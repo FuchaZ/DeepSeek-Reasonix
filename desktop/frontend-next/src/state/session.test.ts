@@ -272,6 +272,14 @@ describe("rebuilding a reopened transcript", () => {
     expect(got[0].text).toBe("继续");
   });
 
+  it("strips a subagent start context from a replayed child turn", () => {
+    const got = users([
+      { role: "user", content: "<subagent-context event=\"SubagentStart\">\nDo not delegate.\n</subagent-context>\n调查重试路径" },
+    ]);
+    expect(got).toHaveLength(1);
+    expect(got[0].text).toBe("调查重试路径");
+  });
+
   it("strips a session-scratch block from a replayed turn", () => {
     const got = users([
       { role: "user", content: "<session-scratch>\nThis session has a private scratch directory, $TMPDIR.\n</session-scratch>\n继续" },

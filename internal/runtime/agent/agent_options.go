@@ -8,6 +8,7 @@ import (
 	"reasonix/internal/ext/extension/dispatch"
 	"reasonix/internal/runtime/capability"
 	"reasonix/internal/runtime/writeclaim"
+	"reasonix/internal/safety/evidence"
 	"reasonix/internal/safety/sandbox"
 	"reasonix/internal/state/checkpoint"
 	"reasonix/internal/state/instruction"
@@ -111,6 +112,10 @@ type Options struct {
 
 	// Jobs is the session's background-job manager (nil disables background tools).
 	Jobs *jobs.Manager
+	// OnEvidence receives the child's turn-scoped receipts when a run ends, so a
+	// caller that outlives the parent turn can publish them where the collecting
+	// turn merges them. nil keeps the foreground path, which merges directly.
+	OnEvidence func(evidence.ChildEvidenceSummary)
 	// MemoryQueue optionally gives a child agent an explicitly owned live-memory
 	// queue. When nil, child construction shadows inherited queues.
 	MemoryQueue memory.Queue

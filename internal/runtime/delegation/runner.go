@@ -15,6 +15,10 @@ import (
 	"reasonix/internal/contract/tool"
 	"reasonix/internal/runtime/agent"
 	"reasonix/internal/runtime/usecap"
+	"reasonix/internal/runtime/writeclaim"
+	"reasonix/internal/safety/evidence"
+	"reasonix/internal/state/sessionstore"
+	"reasonix/internal/tools/jobs"
 )
 
 type RunnerOptions struct {
@@ -27,10 +31,13 @@ type RunnerOptions struct {
 	WorkspaceRoot string
 	MaxDepth      int
 	MaxSteps      int
-	SystemPrompt  string
-	Resolve       func(modelRef, effort string) (provider.Provider, *provider.Pricing, int, error)
-	Identity      func(modelRef, effort string) (string, string)
-	RunOptions    func(ctx context.Context, steps int, price *provider.Pricing, ctxWin, childDepth int) agent.Options
+	// Scheduler is the session's sub-agent pool. Nil means the caller runs
+	// without one (tests, headless callers that never configured a limit).
+	Scheduler    *writeclaim.SubagentScheduler
+	SystemPrompt string
+	Resolve      func(modelRef, effort string) (provider.Provider, *provider.Pricing, int, error)
+	Identity     func(modelRef, effort string) (string, string)
+	RunOptions   func(ctx context.Context, steps int, price *provider.Pricing, ctxWin, childDepth int) agent.Options
 }
 
 type Runner struct{ RunnerOptions }
@@ -87,6 +94,11 @@ type RunHandle struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	outSet chan struct{}
+	// answer and runErr are what this process's run returned, so a background
+	// job reports the same composed answer (and failure cause) a foreground
+	// call would.
+	answer string
+	runErr error
 }
 
 // Stop ends the run early. The job calls it when it is being cancelled, so the
@@ -181,8 +193,11 @@ func (r *Runner) startBackground(ctx context.Context, prep *runPrepare, h *RunHa
 		defer close(done)
 		<-h.outSet
 		defer h.cancel()
-		jobCtx := agent.CarryComposition(ctx, h.ctx)
-		_, _ = r.run(jobCtx, prep, h.out)
+		jobCtx := agent.CarryDelegationContext(ctx, h.ctx)
+		out, err := r.run(jobCtx, prep, h.out)
+		h.mu.Lock()
+		h.answer, h.runErr = out.Answer, err
+		h.mu.Unlock()
 	}()
 	return done
 }
@@ -228,11 +243,23 @@ func (h *RunHandle) Answer() (string, error) {
 	if h == nil || h.store == nil {
 		return "", fmt.Errorf("sub-agent result storage is not available")
 	}
-	answer, status, err := h.store.ReadResult(h.Ref, h.parent, h.root)
+	h.mu.Lock()
+	answer, runErr := h.answer, h.runErr
+	h.mu.Unlock()
+	// The composed answer carries the host receipts and touched paths, which
+	// the stored final message does not; a background job must report what the
+	// foreground call would.
+	if runErr == nil && answer != "" {
+		return string(sessionstore.SubagentCompleted) + "\n" + answer, nil
+	}
+	got, status, err := h.store.ReadResult(h.Ref, h.parent, h.root)
 	if err != nil {
+		if runErr != nil && status == sessionstore.SubagentFailed {
+			return "", fmt.Errorf("sub-agent failed: %w", runErr)
+		}
 		return "", err
 	}
-	return string(status) + "\n" + answer, nil
+	return string(status) + "\n" + got, nil
 }
 
 // runPrepare is everything a child run needs that can be decided before the
@@ -274,7 +301,11 @@ func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, err
 		}
 		subReg = agent.ReadOnlySubagentToolRegistryForDepthWithRuntime(r.Registry, names, childDepth, r.MaxDepth, r.CapRuntime)
 	} else {
-		subReg = agent.SubagentToolRegistryForDepthWithRuntime(r.Registry, baseTools(spec.Tools), childDepth, r.MaxDepth, r.CapRuntime)
+		names, err := baseTools(spec.Tools)
+		if err != nil {
+			return nil, err
+		}
+		subReg = agent.SubagentToolRegistryForDepthWithRuntime(r.Registry, names, childDepth, r.MaxDepth, r.CapRuntime)
 	}
 	if subReg.Len() == 0 {
 		return nil, fmt.Errorf("sub-agent has no tools available")
@@ -305,6 +336,20 @@ func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, err
 // foreground one, whose progress rides the event stream only.
 func (r *Runner) run(ctx context.Context, prep *runPrepare, out io.Writer) (RunOutput, error) {
 	defer prep.run.Release()
+	if r.Scheduler != nil {
+		release, err := r.Scheduler.Acquire(ctx, writeclaim.AcquireRequest{
+			Writer: !prep.readOnly,
+			Nested: prep.childDepth > 1,
+			Label:  prep.name,
+		})
+		if err != nil {
+			return RunOutput{Ref: prep.run.Ref}, joinErr(err, r.Store.saveCancelledOrFailed(prep.run, ctx))
+		}
+		defer release()
+	}
+	if jobID := jobs.IDFromContext(ctx); jobID != "" {
+		prep.run.Meta.JobID = jobID
+	}
 	if err := r.Store.MarkRunning(prep.run); err != nil {
 		return RunOutput{}, err
 	}
@@ -317,6 +362,16 @@ func (r *Runner) run(ctx context.Context, prep *runPrepare, out io.Writer) (RunO
 	profile := &event.Profile{Name: prep.name, Model: prep.opts.ModelRef, Effort: prep.opts.RequestEffort}
 	tracker := newProgressTracker(parent, childProgressID(parentID, prep.spec.Index), parentID, profile)
 	tracker.journal = out
+	tracker.status(phaseRunning)
+	if out != nil {
+		tracker.note = func(steps int) { jobs.NoteProgress(ctx, steps) }
+		// The child's receipts ride its job, so the turn that collects the job
+		// merges them into its own ledger.
+		prep.opts.OnEvidence = func(summary evidence.ChildEvidenceSummary) { jobs.PublishEvidence(ctx, summary) }
+		stop := make(chan struct{})
+		defer close(stop)
+		go tracker.heartbeat(ctx, stop, subagentHeartbeat)
+	}
 	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+prep.spec.Task, prep.opts, newChildSink(parent, tracker))
 	tracker.finish(ctx.Err() != nil, err)
 	if err != nil {
@@ -357,9 +412,9 @@ func (r *Runner) prepare(ctx context.Context, spec RunSpec, system string, subRe
 
 var subagentBaseTools = []string{"read_file", "write_file", "bash"}
 
-func baseTools(allowed []string) []string {
+func baseTools(allowed []string) ([]string, error) {
 	if len(allowed) == 0 {
-		return subagentBaseTools
+		return subagentBaseTools, nil
 	}
 	var out []string
 	for _, name := range subagentBaseTools {
@@ -367,7 +422,12 @@ func baseTools(allowed []string) []string {
 			out = append(out, name)
 		}
 	}
-	return out
+	// No intersection is a caller error, never "the whole parent registry":
+	// FilterRegistry reads an empty whitelist as every parent tool.
+	if len(out) == 0 {
+		return nil, fmt.Errorf("a sub-agent's tools must include at least one of %s; %q names none", strings.Join(subagentBaseTools, ", "), allowed)
+	}
+	return out, nil
 }
 
 func executionFor(parentID string, index int) string {

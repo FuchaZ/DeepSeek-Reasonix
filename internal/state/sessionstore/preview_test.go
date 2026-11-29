@@ -90,6 +90,11 @@ func TestStripTransientUserBlocksUnwrapsMemoryCompilerExecution(t *testing.T) {
 			in:   "<capability-route version=\"1\">\nRelevant capabilities:\n- skill:review prefer\n</capability-route>\n\nreview this",
 			want: "review this",
 		},
+		{
+			name: "subagent start context is stripped from the child's brief",
+			in:   "<subagent-context event=\"SubagentStart\">\nDo not delegate.\n</subagent-context>\n\ninvestigate the retry path",
+			want: "investigate the retry path",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

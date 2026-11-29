@@ -70,9 +70,11 @@ func RunSubAgentWithSession(ctx context.Context, prov provider.Provider, reg *to
 	if err := sub.Run(ctx, prompt); err != nil {
 		// Still merge any partial child evidence so parent gates see real writes.
 		mergeChildEvidence(ctx, sub)
+		reportChildEvidence(opts, sub)
 		return "", fmt.Errorf("sub-agent: %w", err)
 	}
 	mergeChildEvidence(ctx, sub)
+	reportChildEvidence(opts, sub)
 	if answer := latestAssistantAnswer(sess); answer != "" {
 		return composeSubagentAnswer(ctx, answer, sub, writeclaim.SubagentWriteClaim(ctx), opts.ClassifierTaskText), nil
 	}
@@ -204,6 +206,15 @@ func mergeChildEvidence(ctx context.Context, sub *Agent) {
 		return
 	}
 	parent.MergeChild(sub.EvidenceSummary())
+}
+
+// reportChildEvidence hands the child's receipts to a caller that outlives the
+// parent turn; the ledger merge above is the foreground path.
+func reportChildEvidence(opts Options, sub *Agent) {
+	if sub == nil || opts.OnEvidence == nil {
+		return
+	}
+	opts.OnEvidence(sub.EvidenceSummary())
 }
 
 func isFreshSubagentSession(sess *sessionstore.Session) bool {

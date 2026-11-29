@@ -38,7 +38,7 @@ describe("the Subagents panel for a background child", () => {
 describe("a dispatch with no preview yet", () => {
   const dispatched = (id: string) => renderToStaticMarkup(
     <Agents tasks={railOf(
-      [{ t: "tool", id: "row", tool: { id, name: "spawn_agents", profile: prof }, running: true, children: [] }],
+      [{ t: "tool", id: "row", tool: { id, name: "spawn_agents", profile: prof, readOnly: false }, running: true, children: [] }],
       {},
       {},
     ).tasks} />,

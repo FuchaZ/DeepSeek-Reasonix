@@ -3,7 +3,10 @@ package delegation
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"reasonix/internal/contract/provider"
 	"reasonix/internal/contract/tool"
 	"reasonix/internal/runtime/agent"
+	"reasonix/internal/runtime/writeclaim"
 	"reasonix/internal/state/sessionstore"
 	"reasonix/internal/tools/jobs"
 )
@@ -108,6 +112,47 @@ func TestReadResultServesALiveRun(t *testing.T) {
 	}
 	if !strings.Contains(answer, "found the caller") {
 		t.Fatalf("live answer omitted what the child had written:\n%s", answer)
+	}
+	if !strings.Contains(answer, "Still running") {
+		t.Fatalf("live answer is not labelled as a running snapshot:\n%s", answer)
+	}
+	if strings.Contains(answer, "Cancelled") {
+		t.Fatalf("a running child's record says it was cancelled:\n%s", answer)
+	}
+}
+
+// The cancelled label still has to say cancelled: the live snapshot and the
+// stopped one are different states, and one label for both misreports one.
+func TestReadResultKeepsTheCancelledLabel(t *testing.T) {
+	workspace := testenv.TempDir(t)
+	store := NewSubagentStore(testenv.TempDir(t))
+	run, err := store.PrepareFresh(SubagentSpec{ExecutionID: "exec-cancelled",
+		Kind: "task", Name: "task", WorkspaceRoot: workspace,
+		ParentSession: "parent-session", SystemPrompt: "sys", Registry: tool.NewRegistry(),
+	})
+	if err != nil {
+		t.Fatalf("PrepareFresh: %v", err)
+	}
+	run.Session.Add(provider.Message{Role: provider.RoleUser, Content: "investigate"})
+	if err := store.MarkRunning(run); err != nil {
+		t.Fatalf("MarkRunning: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := store.saveCancelledOrFailed(run, ctx); err != nil {
+		t.Fatalf("saveCancelledOrFailed: %v", err)
+	}
+	run.Release()
+
+	answer, status, err := store.ReadResult(run.Ref, "parent-session", workspace)
+	if err != nil {
+		t.Fatalf("ReadResult on a cancelled run: %v", err)
+	}
+	if status != sessionstore.SubagentCancelled {
+		t.Fatalf("status = %q, want cancelled", status)
+	}
+	if !strings.Contains(answer, "Cancelled before a final answer") {
+		t.Fatalf("cancelled record lost its label:\n%s", answer)
 	}
 }
 
@@ -222,6 +267,7 @@ func TestBackgroundStartsJobsAndReturnsImmediately(t *testing.T) {
 		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
 	}}
 	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
 	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
 
 	started := time.Now()
@@ -247,6 +293,405 @@ func TestBackgroundStartsJobsAndReturnsImmediately(t *testing.T) {
 			t.Fatalf("agent %+v is missing its ref or job", a)
 		}
 	}
+}
+
+// A background child outlives the turn that started it, but its progress still
+// belongs to the session's stream: the desktop panel reads phases, and the job
+// log alone leaves a live batch reading as finished.
+func TestBackgroundProgressReachesTheCallSink(t *testing.T) {
+	sink := &recordingSink{}
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2,
+		Provider: oneTextProvider{}, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", sink, nil, false)
+
+	raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"a","task":"first"}],"run_in_background":true}`))
+	if err != nil {
+		t.Fatalf("background Execute: %v", err)
+	}
+	var got struct {
+		Agents []backgroundResult `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(raw[:strings.Index(raw, "\n\n")]), &got); err != nil || len(got.Agents) != 1 {
+		t.Fatalf("answer = %q", raw)
+	}
+	waitForNoUnfinished(t, jm)
+
+	statuses := sink.named(event.SubagentProgressStatusName)
+	if len(statuses) == 0 {
+		t.Fatal("a background child's progress never reached the call sink")
+	}
+	seenRunning, seenTerminal := false, false
+	for _, e := range statuses {
+		if e.Tool.ID != "call-1/0" || e.Tool.ParentID != "call-1" {
+			t.Fatalf("status event carries id %q parent %q", e.Tool.ID, e.Tool.ParentID)
+		}
+		switch e.Tool.Output {
+		case phaseRunning:
+			seenRunning = true
+		case phaseCompleted:
+			seenTerminal = true
+		}
+	}
+	if !seenRunning || !seenTerminal {
+		t.Fatalf("background statuses = %v, want a running start and one terminal", statuses)
+	}
+}
+
+// Images the task text names are resolved before the child starts, so a
+// background run must carry them too: otherwise it is routed to the vision
+// role and handed nothing to look at.
+func TestBackgroundRunCarriesTheTasksImageCandidates(t *testing.T) {
+	capture := &captureProvider{}
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2,
+		Provider: capture, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithTaskImageBinder(ctx, func(ctx context.Context, _ string) context.Context {
+		return agent.WithSubagentImageCandidates(ctx, []string{"img-1"})
+	})
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+
+	raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"a","task":"look at img-1"}],"run_in_background":true}`))
+	if err != nil {
+		t.Fatalf("background Execute: %v", err)
+	}
+	if !strings.Contains(raw, `"background":true`) {
+		t.Fatalf("answer = %q, want a background result", raw)
+	}
+	waitForNoUnfinished(t, jm)
+
+	found := false
+	for _, req := range capture.snapshot() {
+		for _, m := range req.Messages {
+			for _, img := range m.Images {
+				if img == "img-1" {
+					found = true
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("background child requests never carried the task's image: %+v", capture.snapshot())
+	}
+}
+
+// A narrowing that names none of the base tools must refuse, not fall back to
+// the whole parent registry: empty means "nothing matched", never "everything".
+func TestSpawnRefusesANarrowingThatNamesNoBaseTool(t *testing.T) {
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	registry.Add(fakeTool{name: "grep", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2,
+		Provider: oneTextProvider{}, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	_, err := runner.Run(context.Background(), RunSpec{Title: "t", Task: "x", Tools: []string{"grep"}})
+	if err == nil || !strings.Contains(err.Error(), "read_file") {
+		t.Fatalf("tools [grep] = %v, want a refusal naming the base tools", err)
+	}
+}
+
+// A configured limit has to reach the spawn path: the slot is taken before the
+// child starts and returned when the run ends.
+func TestRunWaitsForASubagentSlot(t *testing.T) {
+	scheduler := writeclaim.NewSubagentScheduler(1, 0)
+	held, err := scheduler.Acquire(context.Background(), writeclaim.AcquireRequest{Label: "held"})
+	if err != nil {
+		t.Fatalf("hold a slot: %v", err)
+	}
+	defer held()
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Scheduler: scheduler,
+		Provider: oneTextProvider{}, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runner.Run(ctx, RunSpec{Title: "t", Task: "x"})
+		done <- err
+	}()
+	waitForQueued(t, scheduler)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued child = %v, want the context cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the queued child did not return after cancellation")
+	}
+}
+
+// A read-only child is not a writer, so a held writer slot must not queue it.
+func TestReadOnlyChildrenDoNotTakeAWriterSlot(t *testing.T) {
+	scheduler := writeclaim.NewSubagentScheduler(0, 1)
+	held, err := scheduler.Acquire(context.Background(), writeclaim.AcquireRequest{Writer: true, Label: "held"})
+	if err != nil {
+		t.Fatalf("hold a writer slot: %v", err)
+	}
+	defer held()
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Scheduler: scheduler,
+		Provider: oneTextProvider{}, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	if _, err := runner.Run(context.Background(), RunSpec{Title: "r", Task: "x", ReadOnly: true}); err != nil {
+		t.Fatalf("read-only child with a held writer slot = %v, want it to run", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runner.Run(ctx, RunSpec{Title: "w", Task: "x"})
+		done <- err
+	}()
+	waitForQueued(t, scheduler)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued writer = %v, want the context cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the queued writer did not return after cancellation")
+	}
+}
+
+func waitForQueued(t *testing.T, scheduler *writeclaim.SubagentScheduler) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for scheduler.Queued() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the run never waited for a slot")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// The job heartbeat follows what the child actually did, never a clock: an
+// unconditional beat keeps a stuck child looking alive forever.
+func TestProgressHeartbeatBeatsOnlyOnNewActivity(t *testing.T) {
+	tracker := newProgressTracker(event.Discard, "c", "call", nil)
+	if _, ok := tracker.advance(); ok {
+		t.Fatal("a fresh tracker has nothing to report")
+	}
+	tracker.track(event.Event{Kind: event.Text, Text: "hello"})
+	if _, ok := tracker.advance(); !ok {
+		t.Fatal("new child activity must beat")
+	}
+	if _, ok := tracker.advance(); ok {
+		t.Fatal("a repeat with no new activity must not beat")
+	}
+	tracker.track(event.Event{Kind: event.ToolDispatch, Tool: event.Tool{ID: "t", Name: "read_file"}})
+	steps, ok := tracker.advance()
+	if !ok || steps != 1 {
+		t.Fatalf("tool round = %d new steps, beat=%v; want exactly one", steps, ok)
+	}
+	if _, ok := tracker.advance(); ok {
+		t.Fatal("the same tool round must not be reported twice")
+	}
+}
+
+// A failed background run must tell the job why it failed: the stored record
+// refuses to be read as an answer, so the handle carries the cause.
+func TestBackgroundAnswerReportsWhyARunFailed(t *testing.T) {
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2,
+		Provider: failingProvider{}, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(context.Background(), "parent-session")
+	h, err := runner.Start(ctx, RunSpec{Title: "t", Task: "x"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	h.SetJobWriter(context.Background(), io.Discard)
+	<-h.Done
+	if _, err := h.Answer(); err == nil || !strings.Contains(err.Error(), "provider exploded") {
+		t.Fatalf("Answer = %v, want the run's failure cause", err)
+	}
+}
+
+type failingProvider struct{}
+
+func (failingProvider) Name() string { return "failing" }
+
+func (failingProvider) Stream(context.Context, provider.Request) (<-chan provider.Chunk, error) {
+	ch := make(chan provider.Chunk, 1)
+	ch <- provider.Chunk{Type: provider.ChunkError, Err: errors.New("provider exploded")}
+	close(ch)
+	return ch, nil
+}
+
+// The run record names the job that carries it, so the panel can stop a
+// background child after the spawning call has already returned.
+func TestBackgroundRunRecordsItsJobForThePanel(t *testing.T) {
+	store := NewSubagentStore(testenv.TempDir(t))
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2,
+		Provider: oneTextProvider{}, Store: store,
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+
+	raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"a","task":"first"}],"run_in_background":true}`))
+	if err != nil {
+		t.Fatalf("background Execute: %v", err)
+	}
+	var got struct {
+		Agents []backgroundResult `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(raw[:strings.Index(raw, "\n\n")]), &got); err != nil || len(got.Agents) != 1 {
+		t.Fatalf("answer = %q", raw)
+	}
+	waitForNoUnfinished(t, jm)
+	meta, err := store.LoadMeta(got.Agents[0].Ref)
+	if err != nil {
+		t.Fatalf("LoadMeta: %v", err)
+	}
+	if meta.JobID != got.Agents[0].Job || meta.JobID == "" {
+		t.Fatalf("run job = %q, want %q", meta.JobID, got.Agents[0].Job)
+	}
+}
+
+// A background child's receipts ride its job, so the turn that collects the
+// job merges the child's writes into its own ledger.
+func TestBackgroundChildEvidenceRidesItsJob(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	registry.Add(fakeTool{name: "write_file"})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2,
+		Provider: &toolCallThenTextProvider{}, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+
+	raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"a","task":"first"}],"run_in_background":true}`))
+	if err != nil {
+		t.Fatalf("background Execute: %v", err)
+	}
+	var got struct {
+		Agents []backgroundResult `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(raw[:strings.Index(raw, "\n\n")]), &got); err != nil || len(got.Agents) != 1 {
+		t.Fatalf("answer = %q", raw)
+	}
+	waitForNoUnfinished(t, jm)
+	summary, ready := jm.TryLeaseEvidenceForSession("parent-session", got.Agents[0].Job)
+	if !ready || len(summary.Receipts) == 0 {
+		t.Fatalf("job evidence = %+v ready=%v, want the child's write receipt", summary, ready)
+	}
+}
+
+// toolCallThenTextProvider asks for one write_file call, then answers, so the
+// child's run records a receipt.
+type toolCallThenTextProvider struct{ turn int }
+
+func (p *toolCallThenTextProvider) Name() string { return "tool-then-text" }
+
+func (p *toolCallThenTextProvider) Stream(context.Context, provider.Request) (<-chan provider.Chunk, error) {
+	p.turn++
+	ch := make(chan provider.Chunk, 3)
+	if p.turn == 1 {
+		ch <- provider.Chunk{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "call-1", Name: "write_file", Arguments: `{"path":"a.go","content":"x"}`}}
+	} else {
+		ch <- provider.Chunk{Type: provider.ChunkText, Text: "done"}
+	}
+	ch <- provider.Chunk{Type: provider.ChunkDone}
+	close(ch)
+	return ch, nil
+}
+
+func waitForNoUnfinished(t *testing.T, jm *jobs.Manager) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for jm.HasUnfinishedForSession("parent-session") {
+		if time.Now().After(deadline) {
+			t.Fatal("a background job did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// oneTextProvider answers with a single final text, so a child ends without a
+// tool round.
+type oneTextProvider struct{}
+
+func (oneTextProvider) Name() string { return "one-text" }
+
+func (oneTextProvider) Stream(_ context.Context, _ provider.Request) (<-chan provider.Chunk, error) {
+	ch := make(chan provider.Chunk, 2)
+	ch <- provider.Chunk{Type: provider.ChunkText, Text: "done"}
+	ch <- provider.Chunk{Type: provider.ChunkDone}
+	close(ch)
+	return ch, nil
+}
+
+// captureProvider records what the child asked its model for.
+type captureProvider struct {
+	mu   sync.Mutex
+	reqs []provider.Request
+}
+
+func (*captureProvider) Name() string { return "capture" }
+
+func (p *captureProvider) Stream(_ context.Context, req provider.Request) (<-chan provider.Chunk, error) {
+	p.mu.Lock()
+	p.reqs = append(p.reqs, req)
+	p.mu.Unlock()
+	ch := make(chan provider.Chunk, 2)
+	ch <- provider.Chunk{Type: provider.ChunkText, Text: "saw it"}
+	ch <- provider.Chunk{Type: provider.ChunkDone}
+	close(ch)
+	return ch, nil
+}
+
+func (p *captureProvider) snapshot() []provider.Request {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]provider.Request(nil), p.reqs...)
 }
 
 // Sink that keeps what a tracker emitted, so a test can assert on the wire
@@ -298,6 +743,7 @@ func TestBackgroundJobCancellationEndsTheChild(t *testing.T) {
 		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
 	}}
 	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
 	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
 
 	raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"a","task":"first"}],"run_in_background":true}`))

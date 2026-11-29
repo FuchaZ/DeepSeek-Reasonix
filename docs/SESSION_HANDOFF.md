@@ -1342,8 +1342,8 @@ boot 整包另有 3 条失败，把本轮改动全部 stash 后**以完全相同
 三个易错点：
 
 - **上下文**：子代理不能被父轮的取消切掉，所以后台跑在
-  `agent.CarryComposition(ctx, context.Background())` 上——只带走父轮已解析的
-  composition，不带走取消信号。
+  `agent.CarryDelegationContext(ctx, h.ctx)` 上：带走父轮已解析的 composition、
+  调用事件上下文、plan mode 与任务图片；取消来自 job 的 `h.ctx`，不来自父轮。
 - **job writer 的交接**：`RunHandle.SetJobWriter` 与 `outSet` channel 做一次性交接，
   子代理等 writer 就位再起跑，避免竞争。
 - **答案读取**：`RunHandle.Answer()` 走 `ReadResult` 的同一套所有权校验，job 不能把
@@ -1377,11 +1377,12 @@ manager 拒绝、后台立即返回）。`ext/skill` 的 `continue_from` 用例�
   四层都在，但自 `ad2c963475` 删掉 `write_paths` 后**没有任何代码读取它**。删除要动
   五层，暂留。
 - **`golangci-lint` 本机未装**（需 `make lint-install`），这一道门禁没跑。
-- **`WriteScheduler` 与 `SubagentWriteClaim` 接线不完整**：子代理内不预留父写入，
-  `spawn` 不 `Acquire` 并发槽；receipts 的「越界写 / 未围栏」两行因此永不出现。
+- **`WriteScheduler` 与 `SubagentWriteClaim` 接线不完整**：子代理内不预留父写入；
+  receipts 的「越界写 / 未围栏」两行因此永不出现。复核后续已补：并发槽（`Runner`
+  起跑前 `Acquire`、结束释放）、后台子代理 receipts 经 job 发布并在下一轮起点合并、
+  子代理 tab 的 Stop 经 job id 停 job。父写入预留仍未做。
 - **`docs/SPEC.md` 仍有 fleet 时代的设计叙述**（§3.14 的依赖图等），只改了直接指导
   实现的两段。
-- **后台子代理没有并发上限**：`max_subagent_concurrency` 仍未被 spawn 路径消费。
 
 ### 18.5 与 MiMo 的对照结论（供以后判断）
 

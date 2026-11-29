@@ -50,9 +50,12 @@ type RunInfo struct {
 	// ParentToolCallID is the call in the parent's transcript that spawned the
 	// run; it is how a reader pairs a task card with its run.
 	ParentToolCallID string
-	ParentTurn       string
-	StartedAt        time.Time
-	UpdatedAt        time.Time
+	// JobID is the background job carrying a running run; empty for a
+	// foreground call, which is stopped through its tool call instead.
+	JobID      string
+	ParentTurn string
+	StartedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // RunTranscript is one page of a run's conversation: Messages are those from
@@ -115,7 +118,7 @@ func (s *SubagentStore) infoOf(meta sessionstore.SubagentMeta) RunInfo {
 	}
 	return RunInfo{
 		Ref: meta.Ref, Name: meta.Name, Kind: meta.Kind, Model: meta.Model, Effort: meta.Effort,
-		State: state, ParentSession: meta.ParentSession, ParentToolCallID: meta.ParentToolCallID, ParentTurn: meta.ParentTurn,
+		State: state, ParentSession: meta.ParentSession, ParentToolCallID: meta.ParentToolCallID, JobID: meta.JobID, ParentTurn: meta.ParentTurn,
 		StartedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt,
 	}
 }

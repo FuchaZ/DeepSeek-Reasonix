@@ -1,6 +1,7 @@
 package delegation
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strconv"
@@ -51,6 +52,14 @@ type progressTracker struct {
 	// steps counts the child's tool rounds; a background job reports them so a
 	// running child reads as alive rather than silent.
 	steps int
+	// activity advances on every emitted event. The job heartbeat beats only
+	// when it moves, so a stuck child stops looking alive.
+	activity      uint64
+	lastBeat      uint64
+	reportedSteps int
+	// note reports fresh activity to the job manager; nil in the foreground,
+	// where there is no job to keep alive.
+	note func(steps int)
 }
 
 func newProgressTracker(sink event.Sink, childID, parentID string, profile *event.Profile) *progressTracker {
@@ -78,9 +87,6 @@ func (p *progressTracker) status(phase string) {
 		return
 	}
 	p.phase = phase
-	if phase == phaseTool {
-		p.steps++
-	}
 	journal := p.journal
 	p.mu.Unlock()
 	p.emit(event.SubagentProgressStatusName, phase, 0)
@@ -121,10 +127,49 @@ func (p *progressTracker) finish(cancelled bool, err error) {
 }
 
 func (p *progressTracker) emit(name, text string, durationMs int64) {
+	p.mu.Lock()
+	p.activity++
+	p.mu.Unlock()
 	p.sink.Emit(event.Event{Kind: event.ToolProgress, Tool: event.Tool{
 		ID: p.childID, Name: name, ParentID: p.parentID, Output: text,
 		DurationMs: durationMs, Profile: p.profile,
 	}})
+}
+
+// advance reports what the job manager has not heard yet. ok is false when the
+// child produced nothing since the last beat, so silence is never reported as
+// life; steps is the count added since the previous call.
+func (p *progressTracker) advance() (steps int, ok bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.activity == p.lastBeat && p.steps == p.reportedSteps {
+		return 0, false
+	}
+	p.lastBeat = p.activity
+	steps = p.steps - p.reportedSteps
+	p.reportedSteps = p.steps
+	return steps, true
+}
+
+// heartbeat keeps the job's activity stamp fresh only while the child is doing
+// something. A child stuck in a provider call stops beating, which is what lets
+// the manager's stalled notice fire.
+func (p *progressTracker) heartbeat(ctx context.Context, stop <-chan struct{}, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stop:
+			return
+		case <-ticker.C:
+			steps, ok := p.advance()
+			if ok && p.note != nil {
+				p.note(steps)
+			}
+		}
+	}
 }
 
 // childSink is the event view one child runs under: the tracker sees every
@@ -179,7 +224,12 @@ func (p *progressTracker) track(e event.Event) {
 			text = e.Detail
 		}
 		p.delta(event.SubagentProgressNoticeName, text)
-	case event.ToolDispatch, event.ToolResult, event.ToolProgress:
+	case event.ToolDispatch:
+		p.mu.Lock()
+		p.steps++
+		p.mu.Unlock()
+		p.status(phaseTool)
+	case event.ToolResult, event.ToolProgress:
 		p.status(phaseTool)
 	}
 }

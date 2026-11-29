@@ -19,3 +19,13 @@ func NoteProgress(ctx context.Context, steps int) {
 	j.times.touch()
 	j.mu.Unlock()
 }
+
+// IDFromContext returns the background job carrying ctx, empty when ctx is not
+// running inside one.
+func IDFromContext(ctx context.Context) string {
+	j, _ := ctx.Value(jobCtxKey{}).(*Job)
+	if j == nil {
+		return ""
+	}
+	return j.ID
+}
