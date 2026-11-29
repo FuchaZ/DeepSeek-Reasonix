@@ -53,10 +53,12 @@ type VersionNotes struct {
 
 var releaseVersion = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z][0-9A-Za-z.]*)?)$`)
 
-// notesURL is where a release's notes live. It is built from a validated
-// version and the mirror constant, never from the catalog: the catalog only
-// says whether notes exist, so it cannot aim this fetch anywhere.
-func notesURL(v string) string { return StudioMirror + "/studio/notes/" + v + ".md" }
+// notesURL is where a release's notes live: the notes file committed for the
+// release's z tag. It is built from a validated version and the repository
+// constant, never from the catalog, so a catalog cannot aim this fetch anywhere.
+func notesURL(v string) string {
+	return "https://raw.githubusercontent.com/" + StudioRepo + "/z" + v + "/release-notes/studio/" + v + ".md"
+}
 
 func notesVersion(version string) (string, error) {
 	m := releaseVersion.FindStringSubmatch(strings.TrimSpace(version))

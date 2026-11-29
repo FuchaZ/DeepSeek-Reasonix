@@ -13,8 +13,10 @@ func TestStudioCatalogNamesTheStudioLine(t *testing.T) {
 	if StudioCatalog == "" {
 		t.Fatal("StudioCatalog is empty, so every Options built from it fails at fetch")
 	}
-	if !strings.Contains(StudioCatalog, "/studio/") {
-		t.Fatalf("StudioCatalog does not name the studio line (%q); its entries would name another product's artifacts", StudioCatalog)
+	// The catalog is this fork's own release asset, not the upstream project's.
+	own := "https://github.com/" + StudioRepo + "/releases/"
+	if !strings.HasPrefix(StudioCatalog, own) || !strings.HasSuffix(StudioCatalog, "/versions.json") {
+		t.Fatalf("StudioCatalog = %q, want a versions.json under %s", StudioCatalog, own)
 	}
 }
 

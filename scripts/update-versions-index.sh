@@ -14,6 +14,8 @@
 #
 # notes-url names the version's already-uploaded release notes object. Without
 # it the entry carries no notes field, which is how a version with no notes reads.
+# UPDATE_INDEX_MANIFEST_BASE and UPDATE_INDEX_NOTES_PREFIX retarget both addresses
+# at another publish host; unset, they keep upstream's mirror.
 set -euo pipefail
 
 if [ "$#" -lt 5 ] || [ "$#" -gt 7 ]; then
@@ -28,6 +30,8 @@ channel="$4"
 published_at="$5"
 keep="${6:-20}"
 notes="${7:-}"
+manifest_base="${UPDATE_INDEX_MANIFEST_BASE:-https://dl.reasonix.io}"
+notes_prefix="${UPDATE_INDEX_NOTES_PREFIX:-https://dl.reasonix.io/studio/notes/}"
 
 for value in "$version" "$tag" "$channel" "$published_at"; do
   if [ -z "$value" ]; then
@@ -36,9 +40,9 @@ for value in "$version" "$tag" "$channel" "$published_at"; do
   fi
 done
 case "$notes" in
-  ''|https://dl.reasonix.io/studio/notes/*.md) ;;
+  ''|"$notes_prefix"*.md) ;;
   *)
-    echo "::error::notes-url must be an object under https://dl.reasonix.io/studio/notes/, got $notes" >&2
+    echo "::error::notes-url must be an object under ${notes_prefix}, got $notes" >&2
     exit 1
     ;;
 esac
@@ -74,6 +78,7 @@ printf '%s' "$base" | jq \
   --arg channel "$channel" \
   --arg publishedAt "$published_at" \
   --arg notes "$notes" \
+  --arg manifestBase "$manifest_base" \
   --argjson keep "$keep" '
   def semver: [splits("[.-]")] | map(select(test("^[0-9]+$")) | tonumber);
   ([.withdrawn // [] | .[].version | ltrimstr("v")]) as $gone
@@ -88,7 +93,7 @@ printf '%s' "$base" | jq \
           tag: $tag,
           channel: $channel,
           publishedAt: $publishedAt,
-          manifest: ("https://dl.reasonix.io/" + $tag + "/latest.json"),
+          manifest: ($manifestBase + "/" + $tag + "/latest.json"),
         } + (if $notes == "" then {} else {notes: $notes} end)]
       # Existing entries win: unique_by keeps the first of each group, so a
       # rerun cannot rewrite what was already published under that version.

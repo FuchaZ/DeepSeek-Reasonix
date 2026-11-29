@@ -11,11 +11,15 @@ import (
 	"reasonix/internal/contract/config"
 )
 
-// StudioCatalog is Studio's own rollback catalog, published by
-// release-studio.yml. It is a constant rather than something a caller names: a
+// StudioRepo is the repository this fork publishes Studio from; its release
+// tags are z<version>.
+const StudioRepo = "FuchaZ/DeepSeek-Reasonix"
+
+// StudioCatalog is Studio's own rollback catalog, uploaded as versions.json on
+// every release. It is a constant rather than something a caller names: a
 // catalog that could be pointed elsewhere is one whose entries would offer to
 // "update" Studio into a different product.
-const StudioCatalog = StudioMirror + "/studio/versions.json"
+const StudioCatalog = "https://github.com/" + StudioRepo + "/releases/latest/download/versions.json"
 
 // Install is what a shell knows about itself that the kernel cannot work out.
 // A Go process inside an Electron bundle resolves neither half: os.Executable()

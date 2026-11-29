@@ -53,7 +53,8 @@ export function deltaSkippedCopy(code: string): string {
   return t("about.updating_only_the_changed_parts");
 }
 
-// The release page carries every platform's full installer.
+// The release page carries every platform's full installer. Fork releases are
+// tagged z<version>; the installer's asset lives on that page.
 export function releasePage(v: string): string {
-  return `https://github.com/esengine/DeepSeek-Reasonix/releases/tag/studio-v${v.replace(/^v/, "")}`;
+  return `https://github.com/FuchaZ/DeepSeek-Reasonix/releases/tag/z${v.replace(/^v/, "")}`;
 }

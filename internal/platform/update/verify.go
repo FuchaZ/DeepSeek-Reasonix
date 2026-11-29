@@ -12,13 +12,12 @@ import (
 	"aead.dev/minisign"
 )
 
-// publicKey is the minisign public key that desktop release artifacts are signed
-// with. The public half is safe to embed; the private half lives only in CI
-// secrets (generated with `cmd/sign genkey`). Key ID AF12CA46F4A9EBB0. If the
-// signing key is ever rotated, regenerate and update this constant in lockstep
-// with the CI secret.
-const publicKey = `untrusted comment: minisign public key: AF12CA46F4A9EBB0
-RWSw66n0RsoSr6Zhh6qt5YO95YkpCayTOCMFVDNUQSjJYwxoYngNVBSq`
+// publicKey is the fork's minisign public key for Studio release artifacts. The
+// private half lives only in the release workflow's MINISIGN_PRIVATE_KEY secret
+// (generated with `cmd/sign genkey`). Key ID 7010079A6817E19C; rotating it means
+// a new constant and a new secret, and only builds carrying it accept the release.
+const publicKey = `untrusted comment: minisign public key: 7010079A6817E19C
+RWSc4RdomgcQcGrDDBu/rv1CW3E5OkVyM6Fg0Cam4Ze1U0B+2soORP/E`
 
 // Verify reports whether sig (the contents of a .minisig file) is a valid minisign
 // signature of data under the embedded public key. A nil return means the artifact
