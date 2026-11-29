@@ -82,6 +82,10 @@ Thumbs.db
 .idea/
 .vscode/
 
+# Agent scratch: worktrees a tool checked out beside the repo are whole
+# checkouts of this same tree, not content of it.
+.claude/worktrees/
+
 benchmarks/context-maintenance-e2e/run/
 
 # Local scratch
