@@ -5,17 +5,17 @@ status: active
 reviewed: 2026-11-29
 ---
 
-# Studio 会话交接：从图片预览到 2.70.1（第 1–17 节）
+# Studio 会话交接：从图片预览到 2.70.2（第 1–17 节）
 
 **先读这一节。** 文档按轮次累积，早期的节保留当时的判断（包括被推翻的），
 越往后越新。当前状态以第 16、17 节为准：
 
-- **已发布**：2.70.1（`z2.70.1` = `0d36b21d4`）。2.70.0 的两个回归（全屏工作台遮住
-  左栏、跳转按钮落到视口外）已在 2.70.1 修掉；2.67.1 之后的 2.68 / 2.69.x 汇总见第 14.1 节。
-- **分支**：`studio` 与 `origin/studio` 同步。本轮两个修复在
-  `fix/studio-rename-and-update-source`（PR #1），合并后才能发下一个 z 版本。
+- **已发布**：2.70.2（`z2.70.2` = `9350a95fef`）。上一版 2.70.1（`0d36b21d4`）修掉了
+  2.70.0 的两个回归；2.67.1 之后的 2.68 / 2.69.x 汇总见第 14.1 节。
+- **分支**：`studio` 与 `origin/studio` 同步。本轮两个修复经
+  `fix/studio-rename-and-update-source`（PR #1）合入，分支已删除。
 - **更新链路已换**：从上游 `dl.reasonix.io` 改为本 fork 的 GitHub Releases，签名密钥归
-  本 fork；2.70.1 及更早的安装要手动装一次带新密钥的版本（第 17 节）。
+  本 fork；2.70.2 是第一个用新密钥发布的版本，2.70.1 及更早的安装要手动装一次（第 17 节）。
 - **`oliver` / `torch` 远端是独立历史**（无共同祖先，用它们自己的
   `TORCH_HANDOFF.md`），本文档的判断一律以 `origin` 线为准。
 - **serve 慢但有解**：`go test ./...` 仍约 700s（最慢的包就是它，`-p` 只管包之间）。
@@ -1225,8 +1225,8 @@ boot 整包另有 3 条失败，把本轮改动全部 stash 后**以完全相同
 
 ## 17. 重命名显示名 + fork 自己的更新链路（2026-11-29）
 
-2.70.1 之后的两件独立修复，都在 `fix/studio-rename-and-update-source`（PR #1，目标
-`studio`），按主题分成两个提交。合并后再发下一个 z 版本。
+2.70.1 之后的两件独立修复，经 `fix/studio-rename-and-update-source`（PR #1）合入
+`studio`，按主题分成两个提交，发布为 **2.70.2**。
 
 | 提交 | 内容 |
 | --- | --- |
@@ -1284,8 +1284,8 @@ boot 整包另有 3 条失败，把本轮改动全部 stash 后**以完全相同
    构建、签名、发布，并把新版本并入 `versions.json`。
 4. 应用从 `releases/latest/download/versions.json` 发现新版本。**不要**在同一仓库手动把
    别的 Release 标成 latest，否则目录会指错。
-5. **过渡**：2.70.1 及更早的安装内嵌的是上游公钥，必须手动安装第一个带 fork 密钥的版本
-   （建议 2.70.2）；之后才能应用内更新。
+5. **过渡**：2.70.1 及更早的安装内嵌的是上游公钥，必须手动安装 2.70.2（第一个带 fork
+   密钥的版本）；之后才能应用内更新。
 
 ### 17.4 验证
 
@@ -1299,6 +1299,9 @@ boot 整包另有 3 条失败，把本轮改动全部 stash 后**以完全相同
   `notes` 地址。
 - 实际 URL：notes 与 `z2.70.1` 资产均 200；`releases/latest/download/versions.json` 在首个
   新流程发布前为 404（预期）。
+- 发布结果：`release-fork.yml` 成功；Release `z2.70.2` 含 installer/portable、两个
+  `.minisig`、`SHA256SUMS.txt`、`latest.json`、`versions.json`。目录、notes、installer 与
+  `.minisig` 实测均 200（刚发布后的头几分钟偶发 404，重试恢复）。
 - `internal/assembly/boot` 全量 344s：两败，均与本次改动无关——`TestCompositionLinkedExtensionResources`
   是本机没有创建符号链接的特权（`*os.LinkError`），`TestBuildNoticesMissingAPIKey` 单跑
   6.5s 通过（测试间干扰）；两者与第 15.4 节记录同因。
