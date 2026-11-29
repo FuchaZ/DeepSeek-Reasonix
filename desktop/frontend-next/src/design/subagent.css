@@ -86,8 +86,15 @@
 .agentrun-stop:hover { background: color-mix(in srgb, var(--err) 9%, var(--raised)); }
 .agentrun-stop:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .agentrun-task { flex: none; margin: 12px 14px 0; padding: 10px 12px; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--page); }
-.agentrun-task > b { display: block; margin-bottom: 4px; color: var(--faint); font: var(--w-med) var(--fs-meta)/1.3 var(--ui); }
+.agentrun-task > .agentrun-task-hd { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 4px; padding: 0; border: 0; background: none; color: var(--faint); font: var(--w-med) var(--fs-meta)/1.3 var(--ui); text-align: left; cursor: pointer; }
+.agentrun-task > .agentrun-task-hd:hover { color: var(--muted); }
+.agentrun-task > .agentrun-task-hd:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.agentrun-task > .agentrun-task-hd > svg { flex: none; width: 12px; height: 12px; transition: transform 120ms ease; }
+.agentrun-task[data-open] > .agentrun-task-hd > svg { transform: rotate(90deg); }
+.agentrun-task > .agentrun-task-hd > span { flex: 1; }
+.agentrun-task > .agentrun-task-hd > em { flex: none; font-style: normal; color: var(--faint); font-variant-numeric: tabular-nums; }
 .agentrun-task > p { margin: 0; color: var(--text); font: var(--w-reg) var(--fs-ui)/1.6 var(--ui); white-space: pre-wrap; overflow-wrap: anywhere; }
+.agentrun-task[data-clamped] > p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
 .agentrun-note { flex: none; margin: 0 14px 14px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--page); color: var(--muted); font: var(--w-reg) var(--fs-meta)/1.6 var(--ui); }
 .agentrun-note > button { margin-left: 4px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: var(--w-med); cursor: pointer; }
 .agentrun-note > button:hover { text-decoration: underline; }

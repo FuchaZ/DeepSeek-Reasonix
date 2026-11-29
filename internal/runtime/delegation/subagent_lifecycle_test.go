@@ -282,3 +282,49 @@ func (blockingProvider) Stream(ctx context.Context, _ provider.Request) (<-chan 
 	}()
 	return ch, nil
 }
+
+// A stopped job must end its child. Running the child on context.Background()
+// was how it did not: the job waited on a child that had nothing telling it to
+// stop, so the window sat on "the process has not exited yet" forever.
+func TestBackgroundJobCancellationEndsTheChild(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2,
+		Provider: blockingProvider{}, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+
+	raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"a","task":"first"}],"run_in_background":true}`))
+	if err != nil {
+		t.Fatalf("background Execute: %v", err)
+	}
+	var got struct {
+		Agents []backgroundResult `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(raw[:strings.Index(raw, "\n\n")]), &got); err != nil || len(got.Agents) != 1 {
+		t.Fatalf("answer = %q", raw)
+	}
+	jobID := got.Agents[0].Job
+
+	// Give the child a moment to start, then stop the job the way the UI does.
+	time.Sleep(200 * time.Millisecond)
+	if !jm.Kill(jobID) {
+		t.Fatalf("job %q could not be stopped", jobID)
+	}
+	// Kill flips the status synchronously, so status is not the signal: the
+	// question is whether the job's own goroutine let go of the child.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if !jm.HasUnfinishedForSession("parent-session") {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("the job was still waiting on its child long after it was stopped")
+}

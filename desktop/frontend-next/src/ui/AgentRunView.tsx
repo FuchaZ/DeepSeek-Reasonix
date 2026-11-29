@@ -19,6 +19,10 @@ export function AgentRunView({ port, run, shown, onShowCall }: { port: AgentPort
   const [messages, setMessages] = useState<HistoryMessage[]>([]);
   const [info, setInfo] = useState<SubagentRun>();
   const [failed, setFailed] = useState("");
+  // The task is one brief, not the run's transcript: a long one pushed the
+  // child's actual work out of the pane. It opens on demand, and only when it
+  // is longer than the few lines the closed form shows.
+  const [taskOpen, setTaskOpen] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,12 +68,7 @@ export function AgentRunView({ port, run, shown, onShowCall }: { port: AgentPort
           <button type="button" className="agentrun-stop" data-action="agent.stop" onClick={() => void port.stopToolCall(call).catch(() => {})}>{t("subagent.tab.stop")}</button>
         ) : status && <span className="rt">{status}</span>}
       </div>
-      {task && (
-        <div className="agentrun-task">
-          <b>{t("subagent.tab.task")}</b>
-          <p>{task}</p>
-        </div>
-      )}
+      {task && <TaskBlock task={task} open={taskOpen} onToggle={() => setTaskOpen((was) => !was)} />}
       {failed && <div className="workbench-error" role="alert">{failed}</div>}
       {!failed && !info && <div className="workbench-empty">{t("common.loading")}</div>}
       {info && (
@@ -85,3 +84,31 @@ export function AgentRunView({ port, run, shown, onShowCall }: { port: AgentPort
     </div>
   );
 }
+
+// A task that fits in the closed form is not made collapsible: a toggle that
+// reveals the text already on screen is noise, and the work behind it is what
+// the tab is for.
+function TaskBlock({ task, open, onToggle }: { task: string; open: boolean; onToggle: () => void }) {
+  const long = task.length > TASK_CLOSED_CHARS || task.split("\n").length > TASK_CLOSED_LINES;
+  if (!long) {
+    return (
+      <div className="agentrun-task" data-open="">
+        <b className="agentrun-task-hd">{t("subagent.tab.task")}</b>
+        <p>{task}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="agentrun-task" data-open={open ? "" : undefined} data-clamped={open ? undefined : ""}>
+      <button type="button" className="agentrun-task-hd" data-action="agent.task-toggle" aria-expanded={open} onClick={onToggle}>
+        <StudioIcon name="chevron" />
+        <span>{t("subagent.tab.task")}</span>
+        <em>{t("subagent.tab.task_chars", { n: task.length })}</em>
+      </button>
+      <p>{task}</p>
+    </div>
+  );
+}
+
+const TASK_CLOSED_LINES = 4;
+const TASK_CLOSED_CHARS = 220;

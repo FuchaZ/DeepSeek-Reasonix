@@ -31,6 +31,36 @@ describe("the Subagents panel for a background child", () => {
   });
 });
 
+// A dispatch whose result has not landed is running, and that has to hold
+// without any preview at all: the preview stream is a supplement (a frontend
+// may have missed a terminal), never the source of truth. Reading phases only
+// reported a live batch of six as finished the instant it was dispatched.
+describe("a dispatch with no preview yet", () => {
+  const dispatched = (id: string) => renderToStaticMarkup(
+    <Agents tasks={railOf(
+      [{ t: "tool", id: "row", tool: { id, name: "spawn_agents", profile: prof }, running: true, children: [] }],
+      {},
+      {},
+    ).tasks} />,
+  );
+
+  it("reads running while its call has no result", () => {
+    const html = dispatched("call_1");
+    expect(html).toContain('data-status="running"');
+    expect(html).toContain("运行中 1 / 共 1");
+  });
+
+  it("stays running when a child's preview id is namespaced under the call", () => {
+    const s = [
+      { kind: "tool_dispatch", tool: { id: "call_1", name: "spawn_agents", profile: prof } },
+      { kind: "tool_progress", tool: { id: "call_1/0", name: "reasonix.subagent.status", parentId: "call_1", output: "tool" } },
+    ] as SessionEvent[];
+    const state = s.reduce(reduce, initialState);
+    const html = renderToStaticMarkup(<Agents tasks={railOf(state.items, state.executions, state.subagentPhase).tasks} />);
+    expect(html).toContain('data-status="running"');
+  });
+});
+
 describe("a session restored from disk", () => {
   it("counts no restored sub-agent as running", () => {
     const s = [...base, { kind: "tool_progress", tool: { id: "c1", name: "reasonix.subagent.status", output: "completed" } } as SessionEvent].reduce(reduce, initialState);

@@ -1,6 +1,8 @@
 package jobs
 
 import (
+	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -53,4 +55,40 @@ func TestStalledNoticeSaysWhatTheJobHadReported(t *testing.T) {
 		return
 	}
 	t.Fatalf("no %s notice in %+v", event.NoticeCodeJobStalled, sink.events)
+}
+
+// A sub-agent's work is a transcript, not job output, so a child that is
+// thinking or running tools writes nothing to its job. NoteProgress is what
+// keeps it from reading as silent — without it a healthy child is warned as
+// stalled after the window and the reader is told it never got going.
+func TestNoteProgressKeepsAQuietJobFromReadingAsStalled(t *testing.T) {
+	sink := &recordingSink{}
+	m := NewManager(sink)
+	defer m.Close()
+	m.stalledWarning = 40 * time.Millisecond
+
+	done := make(chan struct{})
+	defer close(done)
+	j := m.Start("subagent", "child", func(ctx context.Context, _ io.Writer) (string, error) {
+		ticker := time.NewTicker(15 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-ticker.C:
+				NoteProgress(ctx, 1)
+			}
+		}
+	})
+	<-time.After(200 * time.Millisecond)
+
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	for _, ev := range sink.events {
+		if ev.Code == event.NoticeCodeJobStalled {
+			t.Fatalf("a job reporting progress was warned as stalled: %q", ev.Text)
+		}
+	}
+	m.Kill(j.ID)
 }

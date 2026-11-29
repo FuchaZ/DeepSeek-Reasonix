@@ -3,10 +3,12 @@ package delegation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"reasonix/internal/contract/event"
@@ -25,6 +27,10 @@ const (
 	// drift apart by a rename.
 	spawnToolRef     = "spawn_agents"
 	spawnWaitToolRef = "wait"
+	// subagentHeartbeat is how often a background child reports that it is
+	// still working. It must sit well under the manager's stalled window, or a
+	// healthy child is reported silent between two beats.
+	subagentHeartbeat = 30 * time.Second
 )
 
 type Spawner struct{ runner *Runner }
@@ -165,10 +171,36 @@ func (s *Spawner) background(ctx context.Context, tasks []spawnTask) (string, er
 			continue
 		}
 		h := handle
-		job := jm.StartForSession(session, "subagent", title, func(_ context.Context, w io.Writer) (string, error) {
-			h.SetJobWriter(w)
-			<-h.Done
-			return h.Answer()
+		job := jm.StartForSession(session, "subagent", title, func(jobCtx context.Context, w io.Writer) (string, error) {
+			h.SetJobWriter(jobCtx, w)
+			// A child's work is a transcript and tool calls, none of which is
+			// job output, so without this heartbeat a busy child reads as
+			// silent and the manager warns it has stalled.
+			hb, stopHB := context.WithCancel(jobCtx)
+			defer stopHB()
+			go func() {
+				t := time.NewTicker(subagentHeartbeat)
+				defer t.Stop()
+				for {
+					select {
+					case <-hb.Done():
+						return
+					case <-t.C:
+						jobs.NoteProgress(jobCtx, 0)
+					}
+				}
+			}()
+			select {
+			case <-h.Done:
+				return h.Answer()
+			case <-jobCtx.Done():
+				// The job was stopped: end the child with it instead of waiting
+				// for work nobody wants any more, and report what it had.
+				h.Stop()
+				<-h.Done
+				answer, err := h.Answer()
+				return answer, errors.Join(jobCtx.Err(), err)
+			}
 		})
 		out[i] = backgroundResult{Title: title, Ref: h.Ref, Job: job.ID}
 	}

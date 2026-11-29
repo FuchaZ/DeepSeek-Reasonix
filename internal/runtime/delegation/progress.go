@@ -147,6 +147,11 @@ func (s childSink) Emit(e event.Event) {
 	s.tracker.track(e)
 	switch e.Kind {
 	case event.ToolDispatch, event.ToolResult, event.ToolProgress:
+		// Re-parented onto the spawning call, and namespaced under it, so a
+		// child's own calls nest inside the card instead of landing as the
+		// session's own top-level work.
+		e.Tool.ParentID = s.tracker.parentID
+		e.Tool.ID = namespaceToolID(s.tracker.childID, e.Tool.ID)
 		e.Source = event.UsageSourceSubagent
 		s.parent.Emit(e)
 	case event.Usage:
@@ -192,9 +197,10 @@ func utf8SafeTail(s string, limit int) string {
 	return s[cut:]
 }
 
-// childProgressID is the card a child's previews belong to: the spawning call's
-// id namespaced by the child's index, the same id its tool events carry, so the
-// UI finds the card it already drew.
+// childProgressID names one child inside the batch a call dispatched. The
+// parent's call id prefixes it, so a frontend that drew one card for the call
+// finds every child's phase under that same prefix; the index keeps siblings
+// apart, since a batch has one call and many children.
 func childProgressID(parentID string, index int) string {
 	if strings.TrimSpace(parentID) == "" {
 		return "spawn-" + strconv.Itoa(index)

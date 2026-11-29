@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"reasonix/internal/contract/event"
 	"reasonix/internal/contract/provider"
@@ -78,7 +79,28 @@ type RunHandle struct {
 	parent string
 	root   string
 	out    io.Writer
+	// ctx ends the run. It starts as a cancellable child of nothing and is
+	// re-parented onto the job's context by link, so both the UI's Stop and the
+	// job's own cancellation reach the child.
+	mu     sync.Mutex
+	linked bool
+	ctx    context.Context
+	cancel context.CancelFunc
 	outSet chan struct{}
+}
+
+// Stop ends the run early. The job calls it when it is being cancelled, so the
+// child stops rather than the job waiting on work nobody wants any more.
+func (h *RunHandle) Stop() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	cancel := h.cancel
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (r *Runner) steps(own int) int {
@@ -123,49 +145,57 @@ func (r *Runner) Run(ctx context.Context, spec RunSpec) (RunOutput, error) {
 // the store's reference. It returns an error only when the run cannot be opened
 // (no tools, no store, depth exceeded), never when the child itself fails —
 // that arrives through JobWait.
-func (r *Runner) Start(ctx context.Context, spec RunSpec) (RunHandle, error) {
+func (r *Runner) Start(ctx context.Context, spec RunSpec) (*RunHandle, error) {
 	if strings.TrimSpace(spec.Task) == "" {
-		return RunHandle{}, fmt.Errorf("task is required")
+		return nil, fmt.Errorf("task is required")
 	}
 	ctx = agent.BindTaskImages(ctx, spec.Task)
 	prep, err := r.prepareRun(ctx, spec)
 	if err != nil {
-		return RunHandle{}, fmt.Errorf("sub-agent: %w", err)
+		return nil, fmt.Errorf("sub-agent: %w", err)
 	}
 	if prep.run.Ref == "" {
 		prep.run.Release()
-		return RunHandle{}, fmt.Errorf("a background sub-agent needs a persisted parent session to report back to")
+		return nil, fmt.Errorf("a background sub-agent needs a persisted parent session to report back to")
 	}
+	// A context of its own from the first line, so Stop works even before a job
+	// links itself and the run's goroutine never sees a nil parent.
+	runCtx, cancel := context.WithCancel(context.Background())
 	h := &RunHandle{
 		Ref: prep.run.Ref, Name: prep.name,
 		store: r.Store, parent: agent.ParentSession(ctx), root: r.WorkspaceRoot,
-		outSet: make(chan struct{}),
+		ctx: runCtx, cancel: cancel, outSet: make(chan struct{}),
 	}
 	h.Done = r.startBackground(ctx, prep, h)
-	return *h, nil
+	return h, nil
 }
 
-// startBackground runs the prepared child off the turn's cancellation. The job
-// sets the writer before the child's first step, so the run waits on that
-// handoff instead of racing it.
+// startBackground runs the prepared child under the job's context. That context
+// is the only thing that may end the run: the turn that started it must not cut
+// it short, and a cancelled job must — an earlier version ran on
+// context.Background() to get the first and lost the second, so stopping the job
+// left the child alive and the job waiting on it forever.
 func (r *Runner) startBackground(ctx context.Context, prep *runPrepare, h *RunHandle) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		<-h.outSet
-		// The job's context is what ends this run; the turn that started it must
-		// not cut it short, so only what the turn resolved is carried forward.
-		jobCtx := agent.CarryComposition(ctx, context.Background())
+		defer h.cancel()
+		jobCtx := agent.CarryComposition(ctx, h.ctx)
 		_, _ = r.run(jobCtx, prep, h.out)
 	}()
 	return done
 }
 
-// SetJobWriter attaches the job's output buffer to a background run. It is
-// called once, right after the job exists.
-func (h *RunHandle) SetJobWriter(w io.Writer) {
+// SetJobWriter attaches the job's output buffer and its cancellation to a
+// background run. It is called once, right after the job exists: the run cannot
+// start before it, because the job's context is what ends it.
+func (h *RunHandle) SetJobWriter(ctx context.Context, w io.Writer) {
 	if h == nil {
 		return
+	}
+	if ctx != nil {
+		h.link(ctx)
 	}
 	h.out = w
 	select {
@@ -173,6 +203,22 @@ func (h *RunHandle) SetJobWriter(w io.Writer) {
 	default:
 		close(h.outSet)
 	}
+}
+
+// link makes the job's context the parent of the run's own. The child's context
+// is derived once, up front, so Stop is a plain cancel with no race against the
+// goroutine that is starting.
+func (h *RunHandle) link(parent context.Context) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.linked {
+		return
+	}
+	h.linked = true
+	// Replace the pre-link context: the job's cancellation and the run's own
+	// Stop both have to reach the child.
+	ctx, cancel := context.WithCancel(parent)
+	h.ctx, h.cancel = ctx, cancel
 }
 
 // Answer reads a finished background child's answer through the same ownership

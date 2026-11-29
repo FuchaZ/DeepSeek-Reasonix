@@ -56,6 +56,7 @@ export const SUBAGENT: Messages = {
   "subagent.tab.read_only": { zh: "子代理的对话只读；要补充要求，在主对话里说，主会话会转达。", en: "A subagent's conversation is read-only; say anything more in the main conversation and it will be passed on." },
   "subagent.tab.stop": { zh: "停止子代理", en: "Stop subagent" },
   "subagent.tab.task": { zh: "主会话交给它的任务", en: "Task from the main session" },
+  "subagent.tab.task_chars": { zh: "{n} 字 · 展开", en: "{n} chars · expand" },
   "subagent.the_subagent_took_n_steps": { zh: "子代理做了 {n} 步", en: "the subagent took {n} steps" },
   "subagent.a_sub_agent_that_names": { zh: "没有声明 write_paths 的子代理不再占住整个工作区，只在写某个文件的那一刻占用该路径，所以可以和主会话、其他子代理并发。代价：它的 bash 和 MCP 写入不受路径围栏约束，只在事后观察；两边同时改同一个文件时，后写的一方会被拒绝。默认开启；关闭后为严格模式，没声明范围的子代理会占住整个工作区。", en: "A sub-agent that names no write_paths no longer holds the whole workspace; it holds a path only while it writes that file, so it can run beside the main conversation and other sub-agents. The cost: its bash and MCP writes are not confined by a path fence and are only observed afterwards; if two sides edit the same file at once, the later write is refused. On by default; turning it off gives strict mode, where a sub-agent with no declared scope holds the whole workspace." },
 };

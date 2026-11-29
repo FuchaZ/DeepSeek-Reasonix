@@ -72,8 +72,14 @@ export function railOf(items: Item[], execs: Executions, phases: Record<string, 
     // A profile is the kernel's mark that the work left this context; matching
     // the tool name instead misses every delegation reached through a proxy.
     if (isDelegation(call)) {
-      const working = subagentLive(phases[call.id ?? ""]) || i.children.some((c) => subagentLive(phases[c.id ?? ""]));
-      tasks.push(working && !i.running ? { ...i, running: true } : i);
+      // `i.running` is the call's own truth and comes first: a dispatch whose
+      // result has not landed is running, whatever the preview stream says.
+      // The phase is a supplement for the case a frontend missed the terminal,
+      // never a substitute — reading only phases reported a batch of six
+      // children that were still working as finished the moment the call
+      // started, because a child's preview id is namespaced under the call.
+      const working = i.running || subagentLive(phases[call.id ?? ""]) || i.children.some((c) => subagentLive(phases[c.id ?? ""]));
+      tasks.push({ ...i, running: working });
     }
 
     if (call.added == null && call.removed == null) continue;
