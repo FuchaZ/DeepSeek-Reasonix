@@ -67,7 +67,7 @@ function readActs(child, rest, onAct) {
         // kernel logs to stderr, so nothing here is a message worth relaying.
         continue;
       }
-      if (typeof body.act === "string") onAct(body.act);
+      if (typeof body.act === "string") onAct(body);
     }
     // A child writing without newlines must not be able to grow this process.
     if (buffered.length > HANDSHAKE_LIMIT) buffered = "";

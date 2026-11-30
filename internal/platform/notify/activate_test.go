@@ -9,19 +9,32 @@ import (
 
 func TestAClickReachesTheHandlerTheHostBound(t *testing.T) {
 	var clicks int
-	OnActivate(func() { clicks++ })
-	activated()
-	activated()
+	OnActivate(func(string) { clicks++ })
+	activated("")
+	activated("")
 	if clicks != 2 {
 		t.Fatalf("handler ran %d times for two clicks", clicks)
 	}
-	OnActivate(func() {})
-	t.Cleanup(func() { OnActivate(func() {}) })
+	OnActivate(func(string) {})
+	t.Cleanup(func() { OnActivate(func(string) {}) })
+}
+
+// What a click opens is the toast's own business: the target the sender put on
+// the message has to reach the host unchanged.
+func TestAClickCarriesTheTargetTheToastNamed(t *testing.T) {
+	var got []string
+	OnActivate(func(target string) { got = append(got, target) })
+	t.Cleanup(func() { OnActivate(func(string) {}) })
+	activated("r2")
+	activated("")
+	if len(got) != 2 || got[0] != "r2" || got[1] != "" {
+		t.Fatalf("targets = %v, want [r2 \"\"]", got)
+	}
 }
 
 func TestAClickWithNoHandlerIsHarmless(t *testing.T) {
 	onActivate.Store(nil)
-	activated()
+	activated("")
 }
 
 // Windows grants the right to take the foreground to the process a click
@@ -31,9 +44,9 @@ func TestTheForegroundRightIsGrantedBeforeTheClickIsForwarded(t *testing.T) {
 	var order []string
 	prev := allowForeground
 	allowForeground = func() { order = append(order, "grant") }
-	OnActivate(func() { order = append(order, "forward") })
-	t.Cleanup(func() { allowForeground = prev; OnActivate(func() {}) })
-	activated()
+	OnActivate(func(string) { order = append(order, "forward") })
+	t.Cleanup(func() { allowForeground = prev; OnActivate(func(string) {}) })
+	activated("")
 	if len(order) != 2 || order[0] != "grant" || order[1] != "forward" {
 		t.Fatalf("order = %v, want the grant first", order)
 	}

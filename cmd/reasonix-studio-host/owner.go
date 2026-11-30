@@ -19,11 +19,12 @@ const (
 )
 
 // showOnToastClick is what a clicked toast runs: ask the shell, which is the
-// only process that can bring its window forward, to do so.
-func showOnToastClick(o *shellOwner, log io.Writer) func() {
-	return func() {
+// only process that can bring its window forward, to do so and to show the
+// conversation the toast named.
+func showOnToastClick(o *shellOwner, log io.Writer) func(target string) {
+	return func(target string) {
 		fmt.Fprintln(log, "notify: toast clicked")
-		if err := o.ask(actShow); err != nil {
+		if err := o.askTarget(actShow, target); err != nil {
 			fmt.Fprintf(log, "notify: toast click could not reach the shell: %v\n", err)
 		}
 	}
@@ -63,12 +64,15 @@ func (o *shellOwner) EndApplication(context.Context) {
 	_ = o.ask(actQuit)
 }
 
-// ask writes one line. The lock is not for the writer but for the line: two
-// acts interleaved inside one write would reach the parent as neither.
-func (o *shellOwner) ask(act string) error {
+func (o *shellOwner) ask(act string) error { return o.askTarget(act, "") }
+
+// askTarget writes one line. The lock is not for the writer but for the line:
+// two acts interleaved inside one write would reach the parent as neither.
+func (o *shellOwner) askTarget(act, target string) error {
 	body, err := json.Marshal(struct {
-		Act string `json:"act"`
-	}{act})
+		Act    string `json:"act"`
+		Target string `json:"target,omitempty"`
+	}{act, target})
 	if err != nil {
 		return err
 	}

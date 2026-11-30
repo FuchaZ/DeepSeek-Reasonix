@@ -2,6 +2,7 @@ package notify
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"reasonix/internal/base/i18n"
@@ -162,6 +163,102 @@ func TestNotificationSpeaksTheWindowsLanguage(t *testing.T) {
 	}
 	if sender.messages[0].Body == i18n.English.NotifyTurnDone {
 		t.Fatal("notification answered in English for a Chinese window")
+	}
+}
+
+// A finished turn says what it finished: the toast quotes the opening of the
+// answer the stream settled, so two conversations are told apart at a glance.
+func TestTurnDoneQuotesTheAnswersOpeningLine(t *testing.T) {
+	sender := &recordSender{}
+	sink := NewSink(&recordSink{}, sender, i18n.English, NewSettings(config.NotificationsConfig{Enabled: true, TurnDone: true}))
+
+	sink.Emit(event.Event{Kind: event.TurnStarted})
+	sink.Emit(event.Event{Kind: event.Text, Text: "partial delta"})
+	sink.Emit(event.Event{Kind: event.Message, Text: "Fixed the login form.\n\nSecond paragraph."})
+	sink.Emit(event.Event{Kind: event.TurnDone})
+
+	if len(sender.messages) != 1 {
+		t.Fatalf("notifications = %d, want 1", len(sender.messages))
+	}
+	msg := sender.messages[0]
+	if msg.Title != i18n.English.NotifyTurnDone {
+		t.Errorf("title = %q, want the turn-done line", msg.Title)
+	}
+	if msg.Body != "Fixed the login form." {
+		t.Errorf("body = %q, want the answer's first line", msg.Body)
+	}
+}
+
+func TestTurnDoneExcerptCollapsesSpacing(t *testing.T) {
+	sender := &recordSender{}
+	sink := NewSink(&recordSink{}, sender, i18n.English, NewSettings(config.NotificationsConfig{Enabled: true, TurnDone: true}))
+
+	sink.Emit(event.Event{Kind: event.TurnStarted})
+	sink.Emit(event.Event{Kind: event.Message, Text: "  spaced\tout  \nsecond line"})
+	sink.Emit(event.Event{Kind: event.TurnDone})
+
+	if len(sender.messages) != 1 {
+		t.Fatalf("notifications = %d, want 1", len(sender.messages))
+	}
+	if body := sender.messages[0].Body; body != "spaced out" {
+		t.Errorf("body = %q, want the spacing collapsed", body)
+	}
+}
+
+func TestTurnDoneExcerptIsCutToFit(t *testing.T) {
+	sender := &recordSender{}
+	sink := NewSink(&recordSink{}, sender, i18n.English, NewSettings(config.NotificationsConfig{Enabled: true, TurnDone: true}))
+
+	sink.Emit(event.Event{Kind: event.TurnStarted})
+	sink.Emit(event.Event{Kind: event.Message, Text: strings.Repeat("界", excerptLimit+40)})
+	sink.Emit(event.Event{Kind: event.TurnDone})
+
+	if len(sender.messages) != 1 {
+		t.Fatalf("notifications = %d, want 1", len(sender.messages))
+	}
+	runes := []rune(sender.messages[0].Body)
+	if len(runes) != excerptLimit+1 || runes[len(runes)-1] != '…' {
+		t.Errorf("body has %d runes, want %d plus an ellipsis", len(runes), excerptLimit+1)
+	}
+}
+
+// The previous turn's answer must not be quoted by the next turn, even one
+// that says nothing at all: stale text reads as the new one's subject.
+func TestANewTurnStartsWithoutTheLastAnswer(t *testing.T) {
+	sender := &recordSender{}
+	sink := NewSink(&recordSink{}, sender, i18n.English, NewSettings(config.NotificationsConfig{Enabled: true, TurnDone: true}))
+
+	sink.Emit(event.Event{Kind: event.TurnStarted})
+	sink.Emit(event.Event{Kind: event.Message, Text: "the old answer"})
+	sink.Emit(event.Event{Kind: event.TurnDone})
+	sink.Emit(event.Event{Kind: event.TurnDone})
+
+	if len(sender.messages) != 2 {
+		t.Fatalf("notifications = %d, want 2", len(sender.messages))
+	}
+	if got := sender.messages[1]; got.Title != i18n.English.NotifyTitle || got.Body != i18n.English.NotifyTurnDone {
+		t.Fatalf("second notification = %+v, want the plain body", got)
+	}
+}
+
+// A clicked toast has to open the conversation it was about, so every message
+// a pane's sink sends carries that pane's target.
+func TestSinkCarriesTheClickTargetOnEveryMessage(t *testing.T) {
+	sender := &recordSender{}
+	sink := NewSink(&recordSink{}, sender, i18n.English, NewSettings(config.NotificationsConfig{
+		Enabled: true, TurnDone: true, ApprovalRequest: true,
+	})).WithTarget(func() string { return "r2" })
+
+	sink.Emit(event.Event{Kind: event.ApprovalRequest})
+	sink.Emit(event.Event{Kind: event.TurnDone})
+
+	if len(sender.messages) != 2 {
+		t.Fatalf("notifications = %d, want 2", len(sender.messages))
+	}
+	for i, msg := range sender.messages {
+		if msg.Target != "r2" {
+			t.Errorf("message %d target = %q, want the pane's target", i, msg.Target)
+		}
 	}
 }
 

@@ -15,6 +15,29 @@ function subscribe(channel, listener) {
   return () => ipcRenderer.removeListener(channel, handler);
 }
 
+// A notification click names the conversation to open. It can arrive before
+// the page has subscribed, so the last one waits for a listener.
+const activationListeners = new Set();
+let pendingActivation = null;
+ipcRenderer.on("shell:activate", (_event, target) => {
+  if (!activationListeners.size) {
+    pendingActivation = target;
+    return;
+  }
+  for (const listener of activationListeners) listener(target);
+});
+function onActivation(listener) {
+  activationListeners.add(listener);
+  if (pendingActivation) {
+    const target = pendingActivation;
+    pendingActivation = null;
+    listener(target);
+  }
+  return () => {
+    activationListeners.delete(listener);
+  };
+}
+
 // Verbs, and the two facts a layout needs. The origin the page was loaded from
 // is already its own; the credential that opens it never crosses here at all.
 contextBridge.exposeInMainWorld("reasonixHost", {
@@ -76,6 +99,8 @@ contextBridge.exposeInMainWorld("reasonixHost", {
   // goes back to this window's main process only; the kernel never sees it.
   onBrowserLoadState: (listener) => subscribe("browser:load-state", listener),
   onBrowserLogin: (listener) => subscribe("browser:login", listener),
+  // The conversation a clicked system notification is about.
+  onActivation,
   // The picker's key, pressed in the page rather than in this one.
   onBrowserPickShortcut: (listener) => subscribe("browser:pick-shortcut", listener),
   trustBrowserCertificate: (targetId) => ipcRenderer.invoke("browser:trust-certificate", String(targetId)),

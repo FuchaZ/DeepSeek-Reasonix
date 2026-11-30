@@ -419,12 +419,13 @@ func assemble(ctx context.Context, logs, handshakeTo io.Writer, shell shellIdent
 	// reaches the person who asked for it. Every pane gets the same wrapper,
 	// not just the one the launch started with.
 	notifications, notifySet, phoneLink := hostNotifications(cfg)
+	targets := newPaneTargets()
 	// One fold behind the status icon: every pane's events on the way through,
 	// so the tray surface answers from what the panes did rather than from a
 	// count the shell kept for itself.
 	tracker := traystate.New(nil)
 	decorate := func(sink event.Sink) event.Sink {
-		return tracker.Watch(paneKey(sink), notifications(sink))
+		return tracker.Watch(paneKey(sink), notifications(sink).WithTarget(targets.of(sink)))
 	}
 	bc := serve.NewBroadcaster()
 	paneSink := decorate(bc)
@@ -488,7 +489,8 @@ func assemble(ctx context.Context, logs, handshakeTo io.Writer, shell shellIdent
 		BrowserHost:    browserHost,
 		Asks:           asks,
 		Remote:         remotehost.New(ctx, version, asks),
-		OnClose:        func(rt *serve.Runtime) { tracker.Drop(paneKey(rt.Events)) },
+		OnOpen:         targets.open,
+		OnClose:        func(rt *serve.Runtime) { targets.close(rt); tracker.Drop(paneKey(rt.Events)) },
 		Install:        studioInstall(shell),
 		Update:         studioUpdateHost(shell, owner),
 		Share:          share,
@@ -623,7 +625,7 @@ func hostServeConfig(cfg config.ServeConfig) config.ServeConfig {
 // says today, because deciding here would make "notify me" mean "notify me
 // after a restart". The shared [notifications] config is the one setting this
 // window and the CLI both answer to.
-func hostNotifications(cfg *config.Config) (func(event.Sink) event.Sink, *notify.Settings, *notify.PhoneLink) {
+func hostNotifications(cfg *config.Config) (func(event.Sink) *notify.Sink, *notify.Settings, *notify.PhoneLink) {
 	set := notify.NewSettings(config.NotificationsConfig{})
 	if cfg != nil {
 		set.Store(cfg.Notifications)
@@ -633,7 +635,7 @@ func hostNotifications(cfg *config.Config) (func(event.Sink) event.Sink, *notify
 	// report; its sender is the account connection, attached once that is up.
 	link := &notify.PhoneLink{}
 	phone := notify.NewPhone(link)
-	return func(sink event.Sink) event.Sink { return notify.NewSink(sink, sender, i18n.M, set).WithPhone(phone) }, set, link
+	return func(sink event.Sink) *notify.Sink { return notify.NewSink(sink, sender, i18n.M, set).WithPhone(phone) }, set, link
 }
 
 // studioTray answers for a shell that can put an icon back whenever the setting

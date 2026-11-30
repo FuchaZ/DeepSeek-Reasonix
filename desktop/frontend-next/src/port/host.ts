@@ -32,6 +32,14 @@ export interface GlobalShortcutInfo {
 
 const unsupportedShortcut: GlobalShortcutInfo = { binding: "", status: "unsupported" };
 
+/** What a clicked system notification says it is about. */
+export interface ActivationTarget {
+  /** The runtime that sent it; empty when the sender could not name one. */
+  runtime: string;
+  /** The transcript behind it, for when that runtime has since closed. */
+  session: string;
+}
+
 export interface TextContextMenuRequest {
   editable: boolean;
   selected: boolean;
@@ -119,6 +127,9 @@ export interface HostPort {
   onBrowserLoadState(listener: (state: BrowserLoadState) => void): () => void;
   /** A page or a proxy asking for a login; answered with answerBrowserLogin. */
   onBrowserLogin(listener: (ask: BrowserLogin) => void): () => void;
+  /** A system notification was clicked. The shell has already brought the
+   *  window forward; showing the conversation it names is left to the page. */
+  onActivation(listener: (target: ActivationTarget) => void): () => void;
   /** An empty username cancels the login. */
   answerBrowserLogin(id: string, username: string, password: string): void;
   /** Proceed past the certificate this page was refused for, for this run. */
@@ -245,6 +256,7 @@ interface ElectronBridge {
   navigateBrowserView?(target: string, address: string): Promise<BrowserRefusal>;
   onBrowserLoadState?(listener: (state: BrowserLoadState) => void): () => void;
   onBrowserLogin?(listener: (ask: BrowserLogin) => void): () => void;
+  onActivation?(listener: (target: ActivationTarget) => void): () => void;
   answerBrowserLogin?(id: string, username: string, password: string): Promise<void>;
   trustBrowserCertificate?(target: string): Promise<boolean>;
   pickBrowserElement?(target: string, labels: BrowserPickLabels): Promise<BrowserPick>;
@@ -381,6 +393,9 @@ class ElectronHost implements HostPort {
   onBrowserLogin(listener: (ask: BrowserLogin) => void) {
     return this.api.onBrowserLogin?.(listener) ?? (() => {});
   }
+  onActivation(listener: (target: ActivationTarget) => void) {
+    return this.api.onActivation?.(listener) ?? (() => {});
+  }
   answerBrowserLogin(id: string, username: string, password: string) {
     void this.api.answerBrowserLogin?.(id, username, password);
   }
@@ -494,6 +509,9 @@ class BrowserHost implements HostPort {
     return () => {};
   }
   onBrowserLogin() {
+    return () => {};
+  }
+  onActivation() {
     return () => {};
   }
   answerBrowserLogin() {}

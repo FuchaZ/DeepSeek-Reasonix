@@ -25,6 +25,7 @@ import { FEEDBACK_RETIRED } from "../feedbackchannel";
 import { noteFault } from "./fault";
 import { ToastStack } from "./ToastStack";
 import { useLinkRouting } from "./links";
+import { useNotificationActivation } from "./useNotificationActivation";
 import { Pane } from "./Pane";
 import { NO_REPORT, type PaneReport } from "./panetypes";
 import { clearDraftForSession } from "./drafts";
@@ -388,6 +389,7 @@ export function App({ hub }: { hub: HubPort }) {
 
   useLinkRouting(activePort, useCallback(() => setBrowser(true), []), fail);
 
+  useNotificationActivation({ hub, runtimes, focus: focusPane, open: openPane, reread: refreshPanes, fail, closeOverlays: () => { setSettings(false); setFeedback(null); setPalette(false); } });
   // The window's shortcuts, named by the action each one performs — the same
   // identity the control on screen carries, because they are the same thing
   // asked for two ways. Written out rather than branched so the census can read

@@ -31,7 +31,7 @@ test("the spawned host receives the system language and inherits explicit locale
   const state = new Promise((resolve) => {
     const host = start(process.execPath, ["-e", script], {
       systemLanguage: "zh-Hant-TW",
-      onAct: (act) => resolve(JSON.parse(act)),
+      onAct: (body) => resolve(JSON.parse(body.act)),
     });
     host.ready.catch(resolve);
   });
@@ -762,14 +762,14 @@ test("an act arriving in the handshake's own chunk is not lost", () => {
   const child = fakeChild();
   const seen = [];
   // What the pipe handed the handshake reader after it took its first line.
-  readActs(child, '{"act":"quit"}\n', (act) => seen.push(act));
+  readActs(child, '{"act":"quit"}\n', (act) => seen.push(act.act));
   assert.deepEqual(seen, ["quit"]);
 });
 
 test("acts are read a line at a time, however the pipe flushed them", () => {
   const child = fakeChild();
   const seen = [];
-  readActs(child, "", (act) => seen.push(act));
+  readActs(child, "", (act) => seen.push(act.act));
 
   child.push('{"act":"relaunch"}\n{"act":');
   assert.deepEqual(seen, ["relaunch"], "a half line is not an act");
@@ -780,7 +780,7 @@ test("acts are read a line at a time, however the pipe flushed them", () => {
 test("a line this process cannot read is one it does not act on", () => {
   const child = fakeChild();
   const seen = [];
-  readActs(child, "", (act) => seen.push(act));
+  readActs(child, "", (act) => seen.push(act.act));
 
   // Nothing here is an act, and none of it may stop the next line from being
   // one: a kernel that logged to the wrong stream must not end the handover.
@@ -796,7 +796,7 @@ test("a line this process cannot read is one it does not act on", () => {
 test("a child writing without newlines cannot grow this process", () => {
   const child = fakeChild();
   const seen = [];
-  readActs(child, "", (act) => seen.push(act));
+  readActs(child, "", (act) => seen.push(act.act));
 
   child.push("x".repeat(8192));
   // Dropped rather than held, and the next real line still reads: the buffer
@@ -2513,6 +2513,32 @@ test("kernel acts: show brings the window forward, relaunch arms the restart, qu
   });
   for (const act of ["show", "relaunch", "quit", "unknown"]) handle(act);
   assert.deepEqual(calls, ["show", "relaunch", "quit"]);
+});
+
+test("kernel acts: a clicked toast's target reaches the page after the window is shown", () => {
+  const { actHandler } = require("../src/acts.js");
+  const calls = [];
+  const handle = actHandler({
+    app: { relaunch() {}, quit() {} },
+    showWindow: () => calls.push("show"),
+    onTarget: (target) => calls.push(`target:${target}`),
+  });
+  handle({ act: "show", target: "tok" });
+  handle({ act: "show" });
+  handle({ act: "quit", target: "ignored" });
+  assert.deepEqual(calls, ["show", "target:tok", "show"]);
+});
+
+test("activation: the kernel's token names the conversation, anything else names none", () => {
+  const { activationTarget } = require("../src/activation.js");
+  const encoding = "base64" + "url";
+  const token = (body) => Buffer.from(JSON.stringify(body), "utf8").toString(encoding);
+  assert.deepEqual(activationTarget(token({ runtime: "r2", session: "C:/s.jsonl" })), { runtime: "r2", session: "C:/s.jsonl" });
+  assert.deepEqual(activationTarget(token({ runtime: "r3" })), { runtime: "r3", session: "" });
+  assert.deepEqual(activationTarget(token({ session: "C:/s.jsonl" })), { runtime: "", session: "C:/s.jsonl" });
+  assert.equal(activationTarget(""), null);
+  assert.equal(activationTarget("not-a-token"), null);
+  assert.equal(activationTarget(token({ runtime: "" })), null);
 });
 
 test("kernel acts: a click that reaches the shell is written to its log, an unknown act is not", () => {

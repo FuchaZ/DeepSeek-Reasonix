@@ -43,6 +43,7 @@ const { probeHost } = require("./hostprobe");
 const { raise } = require("./raise");
 const { keepCredential, restoreIfStale } = require("./credential");
 const { actHandler } = require("./acts");
+const { activationTarget } = require("./activation");
 const { crashDir, recordHostExit, pendingHostExit, clearHostExit, hostExitNotice } = require("./hostexit");
 
 // A page in a minimized or fully covered window counts as hidden, and a hidden
@@ -77,7 +78,12 @@ const hostBinary = layout.hostBinary(where);
 const computerDriver = layout.computerDriver(where);
 const pageDir = layout.pageDir(where);
 
-const acts = actHandler({ app, showWindow: () => showWindow(), log: (line) => logs?.shell.line(line) });
+const acts = actHandler({
+  app,
+  showWindow: () => showWindow(),
+  onTarget: (raw) => openNotificationTarget(raw),
+  log: (line) => logs?.shell.line(line),
+});
 const toConsole = consoleEcho(process.stderr);
 let kernel = null;
 let cua = null;
@@ -96,6 +102,8 @@ let windowShortcut = null;
 let handshaken = false;
 
 let starting = null;
+// The conversation a clicked notification asked for, until the page can take it.
+let pendingActivation = null;
 function closeStarting() {
   const win = starting;
   starting = null;
@@ -210,6 +218,7 @@ cua = await startEmbedded(computerDriver, contract, text => logs.host.raw(text))
   win = createWindow();
   closeStarting();
   guard(win.webContents);
+  win.webContents.on("did-finish-load", deliverActivation);
   win.webContents.once("render-process-gone", (_event, details) => {
     if (win.isVisible() || details.reason !== "crashed") return;
     const cause = unpaintedWindowCause(grants, app.getLocale());
@@ -326,6 +335,26 @@ function showWindow() {
   if (win.isMinimized()) win.restore();
   reload?.revive();
   logs?.shell.line(`shell: window raised; focused=${raise(win)}`);
+}
+
+// A clicked notification names the conversation it was about; the page is the
+// only place that can bring that pane forward.
+function openNotificationTarget(raw) {
+  const target = activationTarget(raw);
+  if (!target) return;
+  logs?.shell.line(`shell: notification opens runtime=${target.runtime || "(unnamed)"}`);
+  pendingActivation = target;
+  deliverActivation();
+}
+
+// A click can arrive while the page is reloading — a renderer that died in a
+// hidden window comes back here — so the target waits for the load to finish.
+// The preload then holds it until the page subscribes.
+function deliverActivation() {
+  if (!pendingActivation || !win || win.isDestroyed() || win.webContents.isLoading()) return;
+  const target = pendingActivation;
+  pendingActivation = null;
+  win.webContents.send("shell:activate", target);
 }
 
 // A window larger than the display it opens on puts its own title bar off

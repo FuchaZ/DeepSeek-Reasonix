@@ -16,15 +16,16 @@ type PlatformSender struct{}
 // NewPlatformSender returns the best-effort sender for the current platform.
 func NewPlatformSender() PlatformSender {
 	_ = toast.SetAppData(toast.AppData{AppID: appidentity.AppUserModelID})
-	toast.SetActivationCallback(func(string, []toast.UserData) { activated() })
+	toast.SetActivationCallback(func(args string, _ []toast.UserData) { activated(args) })
 	return PlatformSender{}
 }
 
 func (PlatformSender) Send(m Message) error {
 	notification := toast.Notification{
-		AppID: appidentity.AppUserModelID,
-		Title: m.Title,
-		Body:  m.Body,
+		AppID:               appidentity.AppUserModelID,
+		Title:               m.Title,
+		Body:                m.Body,
+		ActivationArguments: m.Target,
 	}
 	return notification.Push()
 }

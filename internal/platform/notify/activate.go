@@ -2,21 +2,22 @@ package notify
 
 import "sync/atomic"
 
-var onActivate atomic.Pointer[func()]
+var onActivate atomic.Pointer[func(target string)]
 
 // allowForeground is the platform's hook for passing on the right to take the
 // foreground, which a click grants to this process and not to the shell.
 var allowForeground = func() {}
 
-// OnActivate runs fn when the user clicks a notification this process sent.
-// Only platforms whose notifications call back into the sender ever fire it.
-func OnActivate(fn func()) { onActivate.Store(&fn) }
+// OnActivate runs fn with the target the clicked notification carried — empty
+// when it carried none. Only platforms whose notifications call back into the
+// sender ever fire it.
+func OnActivate(fn func(target string)) { onActivate.Store(&fn) }
 
 // activated is the platform sender's way of reporting a click.
-func activated() {
+func activated(target string) {
 	allowForeground()
 	if fn := onActivate.Load(); fn != nil {
-		(*fn)()
+		(*fn)(target)
 	}
 }
 
