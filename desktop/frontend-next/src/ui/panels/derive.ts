@@ -1,5 +1,5 @@
 import type { Item } from "../../state/session";
-import { subagentLive } from "../../state/fold";
+import { batchLive } from "../../state/fold";
 import { categoryOf } from "../icons";
 import { agentsOf, isDelegation } from "../delegation";
 import { argOf, shortArgs } from "../args";
@@ -74,11 +74,10 @@ export function railOf(items: Item[], execs: Executions, phases: Record<string, 
     if (isDelegation(call)) {
       // `i.running` is the call's own truth and comes first: a dispatch whose
       // result has not landed is running, whatever the preview stream says.
-      // The phase is a supplement for the case a frontend missed the terminal,
-      // never a substitute — reading only phases reported a batch of six
-      // children that were still working as finished the moment the call
-      // started, because a child's preview id is namespaced under the call.
-      const working = i.running || subagentLive(phases[call.id ?? ""]) || i.children.some((c) => subagentLive(phases[c.id ?? ""]));
+      // The phase is the other half for a call that has returned while its
+      // children have not — every background dispatch — and it matches children
+      // by the namespace under the call, not by the call's own id.
+      const working = i.running || batchLive(phases, call.id);
       tasks.push({ ...i, running: working });
     }
 

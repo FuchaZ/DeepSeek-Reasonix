@@ -28,16 +28,19 @@ export function notePhase(phases: Record<string, string>, tool: Tool): Record<st
 export function noteRan(items: Item[], tool: Tool): Item[] {
   const ran = tool.profile;
   if (tool.name !== SUBAGENT_PROGRESS_PREFIX + "status" || !tool.id || !ran?.model) return items;
+  // The status id is the child's (`call/0`), not the spawning call's (`call`).
+  const status = tool.id;
+  const owns = (card: string | undefined) => !!card && (card === status || status.startsWith(card + "/"));
   const patch = (c: Tool): Tool => (c.profile?.model === ran.model && c.profile?.effort === ran.effort ? c : { ...c, profile: { ...c.profile, model: ran.model, effort: ran.effort } });
   let changed = false;
   const next = items.map((i) => {
     if (i.t !== "tool") return i;
-    if (i.tool.id === tool.id) {
+    if (owns(i.tool.id)) {
       const tool2 = patch(i.tool);
       changed ||= tool2 !== i.tool;
       return tool2 === i.tool ? i : { ...i, tool: tool2 };
     }
-    const kids = i.children.map((c) => (c.id === tool.id ? patch(c) : c));
+    const kids = i.children.map((c) => (owns(c.id) ? patch(c) : c));
     if (kids.some((c, k) => c !== i.children[k])) {
       changed = true;
       return { ...i, children: kids };
@@ -49,6 +52,18 @@ export function noteRan(items: Item[], tool: Tool): Item[] {
 
 /** A child is working until its tracker says otherwise. */
 export const subagentLive = (phase: string | undefined): boolean => !!phase && !TERMINAL.has(phase);
+
+/** The tracker names each child under the call that spawned it (`call/0`), and a
+ *  background call returns before its children do — so a card is live while any
+ *  status under it is live, not only when the call's own result has not landed. */
+export function batchLive(phases: Record<string, string>, callID: string | undefined): boolean {
+  if (!callID) return false;
+  const prefix = callID + "/";
+  for (const [id, phase] of Object.entries(phases)) {
+    if ((id === callID || id.startsWith(prefix)) && subagentLive(phase)) return true;
+  }
+  return false;
+}
 
 export function foldTool(items: Item[], tool: Tool, running: boolean): Item[] {
   // A subagent's calls carry parentId; they belong inside the task that spawned

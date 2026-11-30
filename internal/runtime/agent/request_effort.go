@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"strings"
 	"sync/atomic"
 
@@ -47,15 +46,3 @@ func (a *Agent) SetRequestEffort(level string) {
 // RequestEffort is the depth the next main request carries over the built one,
 // "" when none.
 func (a *Agent) RequestEffort() string { return a.sess.effort.get() }
-
-type requestEffortKey struct{}
-
-// WithRequestEffort carries the session's switched depth into a tool call, so a
-// sub-agent that inherits its parent's effort inherits the one in force now and
-// not the one the parent's provider was built with.
-func WithRequestEffort(ctx context.Context, level string) context.Context {
-	if level == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, requestEffortKey{}, level)
-}

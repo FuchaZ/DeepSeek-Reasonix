@@ -53,8 +53,10 @@ export function AgentRunView({ port, run, shown, onShowCall }: { port: AgentPort
   }, [port, run.ref, shown]);
 
   // The run's first user message is the task the main session handed over; it
-  // heads the tab instead of reading as a line of the run.
-  const all = useMemo(() => fromHistory(messages).items, [messages]);
+  // heads the tab instead of reading as a line of the run. The ref is the
+  // snapshot key: each poll re-reads the whole run, and fresh ids every time
+  // remounted every row and folded what the reader had opened.
+  const all = useMemo(() => fromHistory(messages, { snapshot: run.ref }).items, [messages, run.ref]);
   const task = all[0]?.t === "user" ? all[0].text : "";
   const items = task ? all.slice(1) : all;
   const status = info ? delegateStateLabel(info.state) : "";

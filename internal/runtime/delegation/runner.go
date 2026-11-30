@@ -280,7 +280,6 @@ type runPrepare struct {
 	opts       agent.Options
 	name       string
 	run        *SubagentRun
-	out        io.Writer
 }
 
 func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, error) {
@@ -324,6 +323,8 @@ func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, err
 	if r.Identity != nil {
 		opts.ModelRef, _ = r.Identity(modelRef, effortRef)
 	}
+	// A sub-agent runs at the model's automatic depth: it does not take the
+	// parent turn's request-scoped effort, which is the parent's own choice.
 	return &runPrepare{
 		spec: spec, readOnly: readOnly, subReg: subReg, prov: prov, price: price, window: window,
 		modelRef: modelRef, effortRef: effortRef, system: system, childDepth: childDepth,

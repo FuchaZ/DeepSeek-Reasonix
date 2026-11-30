@@ -11,7 +11,7 @@ const base: SessionEvent[] = [
   { kind: "tool_result", tool: { id: "c1", name: "use_capability", output: "Started background task", profile: prof } },
 ] as SessionEvent[];
 const draw = (phase: string) => {
-  const s = [...base, { kind: "tool_progress", tool: { id: "c1", name: "reasonix.subagent.status", output: phase } } as SessionEvent].reduce(reduce, initialState);
+  const s = [...base, { kind: "tool_progress", tool: { id: "c1/0", parentId: "c1", name: "reasonix.subagent.status", output: phase } } as SessionEvent].reduce(reduce, initialState);
   return renderToStaticMarkup(<Agents tasks={railOf(s.items, s.executions, s.subagentPhase).tasks} />);
 };
 
@@ -58,6 +58,31 @@ describe("a dispatch with no preview yet", () => {
     const state = s.reduce(reduce, initialState);
     const html = renderToStaticMarkup(<Agents tasks={railOf(state.items, state.executions, state.subagentPhase).tasks} />);
     expect(html).toContain('data-status="running"');
+  });
+});
+
+// The backend's status events carry the child's namespaced id, and a background
+// call returns before its children do. Reading only the call's own phase made a
+// live child read as delivered the moment its job started.
+describe("a background batch after the spawning call returned", () => {
+  const after = (statuses: [string, string][]) =>
+    [
+      ...base,
+      ...statuses.map(([id, phase]) => ({ kind: "tool_progress", tool: { id, parentId: "c1", name: "reasonix.subagent.status", output: phase } })),
+    ] as SessionEvent[];
+  const html = (statuses: [string, string][]) => {
+    const s = after(statuses).reduce(reduce, initialState);
+    return renderToStaticMarkup(<Agents tasks={railOf(s.items, s.executions, s.subagentPhase).tasks} />);
+  };
+
+  it("reads running while one child still works", () => {
+    expect(html([["c1/0", "completed"], ["c1/1", "tool"]])).toContain('data-status="running"');
+  });
+
+  it("reads delivered only once every child is terminal", () => {
+    const out = html([["c1/0", "completed"], ["c1/1", "failed"]]);
+    expect(out).toContain('data-status="done"');
+    expect(out).not.toContain('data-status="running"');
   });
 });
 
@@ -142,7 +167,7 @@ describe("a delegate that has finished", () => {
 });
 
 describe("the model a sub-agent ran on", () => {
-  const ranOn = { kind: "tool_progress", tool: { id: "c1", name: "reasonix.subagent.status", output: "failed", profile: { model: "aigateway/model-x", effort: "high" } } } as SessionEvent;
+  const ranOn = { kind: "tool_progress", tool: { id: "c1/0", parentId: "c1", name: "reasonix.subagent.status", output: "failed", profile: { model: "aigateway/model-x", effort: "high" } } } as SessionEvent;
   it("is drawn on the row of a failed run, with the full reference as its title", () => {
     const s = [...base, ranOn].reduce(reduce, initialState);
     const html = renderToStaticMarkup(<Agents tasks={railOf(s.items, s.executions, s.subagentPhase).tasks} />);
@@ -159,7 +184,7 @@ describe("two sub-agents whose model references differ only in the model name", 
     const provider = "a-very-long-provider-name-that-fills-the-whole-row";
     const ran = (id: string, model: string) => [
       { kind: "tool_dispatch", tool: { id, name: "use_capability", profile: prof } },
-      { kind: "tool_progress", tool: { id, name: "reasonix.subagent.status", output: "running", profile: { model: `${provider}/${model}`, effort: "high" } } },
+      { kind: "tool_progress", tool: { id: `${id}/0`, parentId: id, name: "reasonix.subagent.status", output: "running", profile: { model: `${provider}/${model}`, effort: "high" } } },
     ] as SessionEvent[];
     const s = [...ran("c1", "deepseek-v4-pro"), ...ran("c2", "deepseek-v4-flash")].reduce(reduce, initialState);
     const html = renderToStaticMarkup(<Agents tasks={railOf(s.items, s.executions, s.subagentPhase).tasks} />);

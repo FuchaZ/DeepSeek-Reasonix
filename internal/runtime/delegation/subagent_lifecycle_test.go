@@ -347,6 +347,29 @@ func TestBackgroundProgressReachesTheCallSink(t *testing.T) {
 	}
 }
 
+// A sub-agent runs at the model's automatic depth: the parent turn's request
+// level is the parent's own choice, and a child does not inherit it.
+func TestASubagentRunsAtTheModelsAutomaticDepth(t *testing.T) {
+	capture := &captureProvider{}
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: capture,
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	base := agent.WithParentSession(context.Background(), "parent-session")
+	base = agent.WithCallContext(base, "call-1", event.Discard, nil, false)
+
+	if _, err := runner.Run(base, RunSpec{Title: "t", Task: "do it"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	reqs := capture.snapshot()
+	if len(reqs) == 0 || reqs[0].EffortOverride != "" {
+		t.Fatalf("child requests carried %+v, want the model's automatic depth", reqs)
+	}
+}
+
 // Images the task text names are resolved before the child starts, so a
 // background run must carry them too: otherwise it is routed to the vision
 // role and handed nothing to look at.

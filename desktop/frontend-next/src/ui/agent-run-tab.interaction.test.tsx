@@ -7,16 +7,33 @@ import { DeckChips } from "./DeckChips";
 import type { AgentPort, HistoryMessage } from "../port/port";
 import type { SubagentRun, SubagentTranscript } from "../port/subagent";
 import type { Task } from "./panels/Agents";
+import { FOLD_DEFAULTS, setFoldModes } from "../state/prefs";
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  setFoldModes(FOLD_DEFAULTS);
 });
 
 const run = (over: Partial<SubagentRun> = {}): SubagentRun =>
   ({ ref: "sa_1", name: "audit", kind: "task", model: "deepseek/pro", state: "running", startedAt: 1, updatedAt: 2, ...over });
 
 const say = (content: string, msgIndex: number): HistoryMessage => ({ role: "assistant", content, msgIndex });
+
+const call = (id: string, msgIndex: number): HistoryMessage => ({
+  role: "assistant",
+  content: "",
+  msgIndex,
+  toolCalls: [{ id, name: "read_file", arguments: '{"path":"a.go"}' }],
+});
+
+const result = (id: string, msgIndex: number): HistoryMessage => ({
+  role: "tool",
+  content: "package a",
+  msgIndex,
+  toolCallId: id,
+  toolName: "read_file",
+});
 
 function reader(pages: SubagentTranscript[]) {
   const calls: number[] = [];
@@ -60,6 +77,29 @@ describe("a sub-agent run read from the kernel's record", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
     expect(calls.slice(0, 3)).toEqual([0, 1, 2]);
     expect(calls.length).toBe(settled);
+  });
+
+  // Each poll re-reads the whole run. New ids for the rows it already had
+  // remounted the transcript, so a group the reader had opened shut itself as
+  // soon as the next call arrived.
+  it("keeps a group the reader opened when the next poll adds calls", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    setFoldModes({ activity: "folded" });
+    const { port } = reader([
+      page([{ role: "user", content: "audit", msgIndex: 0 }, say("reading the schema", 1), call("c1", 2), result("c1", 3)], 0),
+      page([call("c2", 4), result("c2", 5)], 4),
+    ]);
+    render(<AgentRunView port={port} run={{ ref: "sa_1", name: "audit" }} shown />);
+    await screen.findByText(/reading the schema/);
+
+    const group = document.querySelector<HTMLDetailsElement>("details.activity-group")!;
+    expect(group.open).toBe(false);
+    fireEvent.click(group.querySelector("summary")!);
+    expect(group.open).toBe(true);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    const after = document.querySelector<HTMLDetailsElement>("details.activity-group")!;
+    expect(after.open).toBe(true);
   });
 
   it("reads further pages straight away when the run holds more than one page", async () => {
