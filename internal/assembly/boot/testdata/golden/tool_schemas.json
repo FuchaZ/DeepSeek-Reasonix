@@ -131,7 +131,7 @@
   },
   {
     "Name": "bash_output",
-    "Description": "Read new output from a background job started with bash(run_in_background=true) or task(run_in_background=true). Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time.",
+    "Description": "Read new output from a background job started with bash(run_in_background=true) or spawn_agents(run_in_background=true). Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time.",
     "ReadOnly": true,
     "Schema": {
       "properties": {
@@ -528,7 +528,7 @@
   },
   {
     "Name": "wait",
-    "Description": "Block until background jobs finish, then return each job's status and final output/answer. Use to collect the result of a task(run_in_background) or bash(run_in_background) before continuing. Omit job_ids to wait for every running job.",
+    "Description": "Block until background jobs finish, then return each job's status and final output/answer. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job.",
     "ReadOnly": true,
     "Schema": {
       "properties": {
