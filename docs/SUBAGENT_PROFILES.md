@@ -69,9 +69,11 @@ run_skill(name="doc-rewriter", arguments="rewrite docs/01.md")
 - `read_only_skill` does the same with the strict read-only tool set, for
   planning or research that must not write.
 - `spawn_agents` is the batch entry point: one call, 1–8 independent tasks, each
-  in a fresh session with `read_file`/`write_file`/`bash`. It runs in the
-  foreground by default; `run_in_background` returns at once with a job id per
-  child and delivers each result as a later turn.
+  in a fresh session with `read_file`/`write_file`/`bash`. With jobs, it runs
+  in the background by default and returns a job id per child; each result is a
+  later turn.
+- Set `run_in_background=false` to hold the turn. Without jobs, the call waits
+  in the foreground when the flag is omitted.
 - A running child can be guided by its `ref` with `send_subagent_message`; it
   reads the message at its next tool call.
 - Session defaults: `agent.max_subagent_concurrency` and

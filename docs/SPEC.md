@@ -663,11 +663,17 @@ on the parent's provider, except that a turn carrying images routes them to the
 configured vision role.
 
 `spawn_agents` takes 1–8 independent tasks, each in its own fresh session with
-`read_file` / `write_file` / `bash`, and runs them concurrently. It is
-foreground by default; `run_in_background` starts each child under a session
-job and returns a ref plus a job id per child, so the child outlives the turn
-and its result opens a later turn. Profile names are resolved at runtime from
-the Skill store and must never enter tool schemas or the parent system prompt;
+`read_file` / `write_file` / `bash`, and runs them concurrently. In a session
+with background jobs it starts each child under a session job by default and
+returns a ref plus a job id per child, so the child outlives the turn and its
+result opens a later turn.
+
+`run_in_background=false` holds the turn until every task finishes; a session
+without background jobs waits in the foreground when the flag is omitted, and
+an explicit background request there is refused.
+
+Profile names are resolved at runtime from the Skill store and must never enter
+tool schemas or the parent system prompt;
 `run_skill` and `read_only_skill` take the identifier directly. Custom and
 named built-in profile bodies are the full child system prompt (no implicit
 concise default). In a persisted parent session, children save independent

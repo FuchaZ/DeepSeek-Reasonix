@@ -40,7 +40,7 @@ func NewSpawner(runner *Runner) *Spawner { return &Spawner{runner: runner} }
 func (*Spawner) Name() string { return SpawnToolName }
 
 func (*Spawner) Description() string {
-	return "Run independent tasks in parallel, each in its own fresh session that does not see this conversation. A sub-agent has three tools: read_file, write_file and bash. In plan mode it can only read. Give each task a short title and a self-contained task. Every sub-agent's full answer is archived; you get back its title, a reference, and the opening of its answer. When an answer is cut off, read the rest with " + spawnReadToolRef + " using the reference. Each result also lists the files the sub-agent read and wrote, so you can open the exact ones yourself. Do not delegate reading a file you are about to edit: read it yourself. Use sub-agents for broad searches, for questions that need only a conclusion, and for independent work that can run in parallel. Sub-agents cannot start sub-agents.\n\nThis call holds the turn until every task has finished, and mid-turn guidance from the user cannot be read until it returns. Set run_in_background when the work is long or the user may want to redirect: the call then returns at once with a job id, the sub-agents keep running across turns, and their results arrive as a new turn — collect them with " + spawnWaitToolRef + " if you need them sooner. Prefer background for anything that may take minutes. While a child runs, send it more guidance with send_subagent_message and its ref; it reads that at its next tool call."
+	return "Run independent tasks in parallel, each in its own fresh session that does not see this conversation. A sub-agent has three tools: read_file, write_file and bash. In plan mode it can only read. Give each task a short title and a self-contained task. Every sub-agent's full answer is archived; you get back its title, a reference, and the opening of its answer. When an answer is cut off, read the rest with " + spawnReadToolRef + " using the reference. Each result also lists the files the sub-agent read and wrote, so you can open the exact ones yourself. Do not delegate reading a file you are about to edit: read it yourself. Use sub-agents for broad searches, for questions that need only a conclusion, and for independent work that can run in parallel. Sub-agents cannot start sub-agents.\n\nIn a session with background jobs this call runs the sub-agents in the background: it returns at once with a job id per child, they keep running across turns, and each result arrives as a new turn. Set run_in_background=false to hold this turn until every task finishes; mid-turn guidance from the user cannot be read until it returns, so reserve that for short work. In a session without background jobs the call waits in the foreground, and asking for background there is refused. Collect a background result with " + spawnWaitToolRef + " or " + spawnReadToolRef + " when you need it sooner. While a child runs, send it more guidance with send_subagent_message and its ref; it reads that at its next tool call."
 }
 
 func (*Spawner) Schema() json.RawMessage {
@@ -63,7 +63,7 @@ func (*Spawner) Schema() json.RawMessage {
       "additionalProperties":false
     }
   },
-  "run_in_background":{"type":"boolean","description":"Return at once with a job id instead of holding the turn: the sub-agents keep running across turns, and their results arrive as a new turn (or collect them with wait). Use for work that may take minutes, or when the user may want to redirect. In a session with background jobs unavailable this is refused rather than silently blocking."}
+  "run_in_background":{"type":"boolean","description":"Defaults to true in a session with background jobs: return at once with a job id per child, and their results arrive as new turns. Set false to hold this turn until every task finishes; mid-turn guidance cannot be read until it returns, so use that only for short work. In a session without background jobs the call waits in the foreground; true there is refused."}
 },
 "required":["tasks"],
 "additionalProperties":false
@@ -118,7 +118,7 @@ func (s *Spawner) Execute(ctx context.Context, args json.RawMessage) (string, er
 	}
 	var p struct {
 		Tasks           []spawnTask `json:"tasks"`
-		RunInBackground bool        `json:"run_in_background"`
+		RunInBackground *bool       `json:"run_in_background"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil {
 		return "", fmt.Errorf("arguments must be {tasks: [{title, task}]}: %w", err)
@@ -134,8 +134,13 @@ func (s *Spawner) Execute(ctx context.Context, args json.RawMessage) (string, er
 			return "", fmt.Errorf("task %d has no task text", i+1)
 		}
 	}
-	if p.RunInBackground {
-		return s.background(ctx, p.Tasks)
+	// Background is the default where the session can carry it. Without a job
+	// manager, an omitted flag means this session has no background path, so
+	// the call waits instead of refusing; only an explicit request is refused.
+	if p.RunInBackground == nil || *p.RunInBackground {
+		if _, ok := jobs.FromContext(ctx); ok || p.RunInBackground != nil {
+			return s.background(ctx, p.Tasks)
+		}
 	}
 	head := min(max(spawnHeadBudget/len(p.Tasks), spawnHeadMin), spawnHeadMax)
 	results := make([]spawnResult, len(p.Tasks))

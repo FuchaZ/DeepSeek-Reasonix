@@ -1017,7 +1017,7 @@ func TestSpawnAgentsChildCarriesTheThreeBaseToolsAndOnlyReadsInPlanMode(t *testi
 
 		prov := testutil.NewMock("spawn-base-tools",
 			testutil.Turn{ToolCalls: []provider.ToolCall{
-				{ID: "s-1", Name: "spawn_agents", Arguments: `{"tasks":[{"title":"look","task":"look around"}]}`},
+				{ID: "s-1", Name: "spawn_agents", Arguments: `{"tasks":[{"title":"look","task":"look around"}],"run_in_background":false}`},
 			}},
 			testutil.Turn{Text: "child done"},
 			testutil.Turn{Text: "done"},
@@ -1322,7 +1322,7 @@ func (p *headlessTaskTestProvider) Stream(context.Context, provider.Request) (<-
 	var chunks []provider.Chunk
 	switch call {
 	case 0:
-		chunks = []provider.Chunk{{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "task-1", Name: "spawn_agents", Arguments: `{"tasks":[{"title":"callers","task":"find callers"}]}`}}}
+		chunks = []provider.Chunk{{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "task-1", Name: "spawn_agents", Arguments: `{"tasks":[{"title":"callers","task":"find callers"}],"run_in_background":false}`}}}
 	case 1:
 		chunks = []provider.Chunk{{Type: provider.ChunkText, Text: "subagent answer"}, {Type: provider.ChunkDone}}
 	default:
@@ -1572,7 +1572,7 @@ func (p *headlessTaskWriteTestProvider) Stream(context.Context, provider.Request
 	var chunks []provider.Chunk
 	switch call {
 	case 0:
-		chunks = []provider.Chunk{{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "task-1", Name: "spawn_agents", Arguments: `{"tasks":[{"title":"writer","task":"write a file"}]}`}}}
+		chunks = []provider.Chunk{{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "task-1", Name: "spawn_agents", Arguments: `{"tasks":[{"title":"writer","task":"write a file"}],"run_in_background":false}`}}}
 	case 1:
 		chunks = []provider.Chunk{{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "write-1", Name: "write_file", Arguments: `{"path":"sub.txt","content":"hi"}`}}}
 	case 2:

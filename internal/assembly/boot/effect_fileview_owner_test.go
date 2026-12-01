@@ -47,7 +47,7 @@ func TestEffectChildReadCannotRefreshParentFileView(t *testing.T) {
 				t.Error(err)
 			}
 			return browserCall("delegate", "spawn_agents", map[string]any{
-				"tasks": []map[string]any{{"title": "read", "task": "Read notes.md"}},
+				"tasks": []map[string]any{{"title": "read", "task": "Read notes.md"}}, "run_in_background": false,
 			})
 		},
 		func(string) *provider.ToolCall {

@@ -959,8 +959,9 @@ and `PreCompact` fire in every agent a session runs. Each fires under a
 - bracket any foreground call that dispatches sub-agents — `spawn_agents`,
   `run_skill`, `read_only_skill` — decided by the call's delegation profile
   rather than its tool name;
-- do not fire for a `run_in_background` call: it returns a job id at once, so
-  the child's end is reported by the job, not inside this turn;
+- do not fire for a background call (the default, or `run_in_background=true`):
+  it returns a job id at once, so the child's end is reported by the job, not
+  inside this turn;
 - carry the call's id as `callId`, so a consumer can pair them;
 - `SubagentStop` fires on every end: answer, failure, cancel or refusal;
 - neither can block: exit 2 only warns.
@@ -2296,11 +2297,16 @@ whose `allowed-tools` names one. `max_subagent_concurrency` and
 cannot set any of the three. A 429 under heavy parallelism is retried with
 backoff and `Retry-After`.
 
-`spawn_agents` runs in the foreground by default: the call returns once every
-task has finished, and a mid-turn message from the user waits for it. Set
-`run_in_background` for work that may take minutes — the call then returns a job
-id and a `sa_...` reference per child, and each result arrives as a later turn.
-Read one while it runs, or after, with `read_subagent_result`.
+`spawn_agents` runs in the background by default when the session has
+background jobs: the call returns a job id and a `sa_...` reference per child,
+the children keep running across turns, and each result arrives as a later
+turn.
+
+Set `run_in_background=false` to hold the turn until every task finishes; a
+mid-turn message from the user waits for that call. A session without
+background jobs waits in the foreground when the flag is omitted, and an
+explicit background request there is refused. Read a result while it runs, or
+after, with `read_subagent_result`.
 
 `read_only_skill` runs an existing skill in an isolated read-only child: only
 read-only research tools plus safe foreground bash, returning only the final
@@ -2354,8 +2360,8 @@ coming from the parent session, not from you. A finished child cannot take
 guidance; read its answer with `read_subagent_result` instead. Mid-turn
 guidance you type reaches the **parent** turn at its next tool boundary, and a
 `wait` returns early when guidance is waiting so the parent is not held behind
-it. A foreground `spawn_agents` call still holds the turn until it returns, one
-more reason to use `run_in_background` for long work.
+it. An explicit `run_in_background=false` call still holds the turn until it
+returns, so reserve it for short work.
 
 The interactive two-model Planner uses a dedicated construction path
 (`NewPlannerAgent`): it still blocks bash, file writers, and ordinary writers,

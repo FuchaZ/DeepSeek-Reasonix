@@ -95,9 +95,11 @@ type RunHandle struct {
 	cancel context.CancelFunc
 	outSet chan struct{}
 	// answer and runErr are what this process's run returned, so a background
-	// job reports the same composed answer (and failure cause) a foreground
-	// call would.
+	// job reports what a foreground call would; read/wrote are the same touched
+	// paths that call carries as structured fields.
 	answer string
+	read   []string
+	wrote  []string
 	runErr error
 }
 
@@ -196,7 +198,7 @@ func (r *Runner) startBackground(ctx context.Context, prep *runPrepare, h *RunHa
 		jobCtx := agent.CarryDelegationContext(ctx, h.ctx)
 		out, err := r.run(jobCtx, prep, h.out)
 		h.mu.Lock()
-		h.answer, h.runErr = out.Answer, err
+		h.answer, h.read, h.wrote, h.runErr = out.Answer, out.Read, out.Wrote, err
 		h.mu.Unlock()
 	}()
 	return done
@@ -244,13 +246,13 @@ func (h *RunHandle) Answer() (string, error) {
 		return "", fmt.Errorf("sub-agent result storage is not available")
 	}
 	h.mu.Lock()
-	answer, runErr := h.answer, h.runErr
+	answer, read, wrote, runErr := h.answer, h.read, h.wrote, h.runErr
 	h.mu.Unlock()
 	// The composed answer carries the host receipts and touched paths, which
 	// the stored final message does not; a background job must report what the
 	// foreground call would.
 	if runErr == nil && answer != "" {
-		return string(sessionstore.SubagentCompleted) + "\n" + answer, nil
+		return string(sessionstore.SubagentCompleted) + "\n" + withTouchedFiles(answer, read, wrote), nil
 	}
 	got, status, err := h.store.ReadResult(h.Ref, h.parent, h.root)
 	if err != nil {
@@ -259,7 +261,26 @@ func (h *RunHandle) Answer() (string, error) {
 		}
 		return "", err
 	}
-	return string(status) + "\n" + got, nil
+	return string(status) + "\n" + withTouchedFiles(got, read, wrote), nil
+}
+
+// withTouchedFiles appends the files a background child read and wrote, the
+// same lists the foreground result carries as structured fields.
+func withTouchedFiles(answer string, read, wrote []string) string {
+	if len(read) == 0 && len(wrote) == 0 {
+		return answer
+	}
+	var b strings.Builder
+	b.WriteString(answer)
+	if len(read) > 0 {
+		b.WriteString("\n\nRead files: ")
+		b.WriteString(strings.Join(read, ", "))
+	}
+	if len(wrote) > 0 {
+		b.WriteString("\n\nWrote files: ")
+		b.WriteString(strings.Join(wrote, ", "))
+	}
+	return b.String()
 }
 
 // runPrepare is everything a child run needs that can be decided before the
