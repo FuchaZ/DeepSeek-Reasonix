@@ -101,6 +101,6 @@ func (m *Manager) launchJob(ctx context.Context, j *Job, run func(context.Contex
 		j.mu.Unlock()
 		close(j.done)
 		// Only now would a woken turn's first question get "terminal".
-		m.publishCompletion(ev)
+		m.publishTerminal(j, ev)
 	}()
 }

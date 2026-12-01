@@ -385,6 +385,125 @@ func TestBackgroundAnswerCarriesTheTouchedFiles(t *testing.T) {
 	}
 }
 
+type holdProvider struct{ release chan struct{} }
+
+func (holdProvider) Name() string { return "hold" }
+
+func (p holdProvider) Stream(ctx context.Context, _ provider.Request) (<-chan provider.Chunk, error) {
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+	}
+	ch := make(chan provider.Chunk, 2)
+	ch <- provider.Chunk{Type: provider.ChunkText, Text: "done"}
+	ch <- provider.Chunk{Type: provider.ChunkDone}
+	close(ch)
+	return ch, nil
+}
+
+type recordingCompletionObserver struct{ events chan jobs.CompletionEvent }
+
+func (o recordingCompletionObserver) OnJobCompletion(_ context.Context, ev jobs.CompletionEvent) error {
+	o.events <- ev
+	return nil
+}
+
+func TestSpawnForegroundPromotesToBackgroundOnSteer(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	observed := make(chan jobs.CompletionEvent, 2)
+	jm.SetCompletionObserver(recordingCompletionObserver{events: observed})
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	release := make(chan struct{})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2,
+		Provider: holdProvider{release: release}, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	signal := make(chan struct{})
+	ctx = tool.WithSteerSignal(ctx, signal)
+
+	done := make(chan string, 1)
+	go func() {
+		raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"a","task":"first"}],"run_in_background":false}`))
+		if err != nil {
+			done <- "ERR: " + err.Error()
+			return
+		}
+		done <- raw
+	}()
+	close(signal)
+	var raw string
+	select {
+	case raw = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a foreground spawn did not yield to the steer")
+	}
+	if strings.HasPrefix(raw, "ERR:") {
+		t.Fatal(raw)
+	}
+	var got struct {
+		Background bool               `json:"background"`
+		Agents     []backgroundResult `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(raw[:strings.Index(raw, "\n\n")]), &got); err != nil {
+		t.Fatalf("promoted answer is not the expected JSON: %v\n%s", err, raw)
+	}
+	if !got.Background || len(got.Agents) != 1 || got.Agents[0].Job == "" || got.Agents[0].Ref == "" {
+		t.Fatalf("promoted answer = %+v, want one running job", got)
+	}
+	close(release)
+	select {
+	case ev := <-observed:
+		if ev.JobID != got.Agents[0].Job {
+			t.Fatalf("completion = %+v, want job %s", ev, got.Agents[0].Job)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the promoted job did not notify its completion")
+	}
+}
+
+func TestSpawnForegroundCollectsItsOwnResultWithoutACompletionTurn(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	observed := make(chan jobs.CompletionEvent, 1)
+	jm.SetCompletionObserver(recordingCompletionObserver{events: observed})
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 1,
+		Provider: oneTextProvider{}, Store: NewSubagentStore(testenv.TempDir(t)),
+		SystemPrompt: "sys",
+		RunOptions:   func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"a","task":"first"}],"run_in_background":false}`))
+	if err != nil {
+		t.Fatalf("foreground Execute: %v", err)
+	}
+	var got struct {
+		Agents []spawnResult `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("foreground answer is not the expected JSON: %v\n%s", err, raw)
+	}
+	if len(got.Agents) != 1 || got.Agents[0].Head != "done" || got.Agents[0].Job == "" {
+		t.Fatalf("foreground answer = %+v, want the child answer and its job id", got)
+	}
+	select {
+	case ev := <-observed:
+		t.Fatalf("a collected foreground job notified a completion turn: %+v", ev)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
 // A background child outlives the turn that started it, but its progress still
 // belongs to the session's stream: the desktop panel reads phases, and the job
 // log alone leaves a live batch reading as finished.

@@ -12,6 +12,7 @@ import (
 
 	"reasonix/internal/runtime/agent"
 	"reasonix/internal/state/sessionstore"
+	"reasonix/internal/tools/jobs"
 )
 
 var (
@@ -27,22 +28,23 @@ const (
 	maxSubagentSteersPerMinute = 30
 )
 
-// SubagentMessageTool sends the parent's guidance to a child run that is still
-// working. It is not a continuation: the child reads it at its next tool call,
-// and a finished run has to be read through read_subagent_result.
+// SubagentMessageTool sends the parent's guidance to a child run. A running
+// child reads it at its next tool call; a finished child is resumed from its
+// stored conversation under the same ref, in the background.
 type SubagentMessageTool struct {
+	runner        *Runner
 	store         *SubagentStore
 	workspaceRoot string
 }
 
-func NewSubagentMessageTool(store *SubagentStore, workspaceRoot string) *SubagentMessageTool {
-	return &SubagentMessageTool{store: store, workspaceRoot: workspaceRoot}
+func NewSubagentMessageTool(runner *Runner, store *SubagentStore, workspaceRoot string) *SubagentMessageTool {
+	return &SubagentMessageTool{runner: runner, store: store, workspaceRoot: workspaceRoot}
 }
 
 func (*SubagentMessageTool) Name() string { return "send_subagent_message" }
 
 func (*SubagentMessageTool) Description() string {
-	return "Send guidance to a sub-agent this session started and that is still running, using the ref from spawn_agents. It reads the guidance at its next tool call; the run keeps going and does not start over. A finished sub-agent cannot take guidance; read its answer with read_subagent_result instead."
+	return "Send guidance to a sub-agent this session started, using the ref from spawn_agents. A running child reads it at its next tool call and keeps going. A finished child is resumed in the background from its stored conversation under the same ref; its new result arrives as a later turn. The message is framed as coming from the parent session, not the user."
 }
 
 func (*SubagentMessageTool) Schema() json.RawMessage {
@@ -73,9 +75,56 @@ func (t *SubagentMessageTool) Execute(ctx context.Context, args json.RawMessage)
 		return "", fmt.Errorf("sub-agent messaging requires a persisted parent session")
 	}
 	if err := t.store.Steer(p.Ref, parent, t.workspaceRoot, p.Text); err != nil {
+		if errors.Is(err, ErrSubagentNotRunning) && t.runner != nil {
+			return t.resume(ctx, p.Ref, p.Text)
+		}
 		return "", fmt.Errorf("%s: %w", steerCode(err), err)
 	}
 	return fmt.Sprintf("Guidance delivered to sub-agent %s. It reads it at its next tool call; the run keeps going.", p.Ref), nil
+}
+
+// resume starts a finished child again from its stored conversation. It always
+// runs under a job: the parent asked for a message, not to block on a new run.
+func (t *SubagentMessageTool) resume(ctx context.Context, ref, text string) (string, error) {
+	meta, err := t.store.LoadMeta(ref)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("subagent.not_found: %w", ErrSubagentNotFound)
+		}
+		return "", err
+	}
+	if !resumableStatus(meta.Status) {
+		return "", fmt.Errorf("%s: %w", steerCode(ErrSubagentNotRunning), ErrSubagentNotRunning)
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", fmt.Errorf("%s: %w", steerCode(ErrSteerEmpty), ErrSteerEmpty)
+	}
+	if err := t.store.admitSteer(ref, text); err != nil {
+		return "", fmt.Errorf("%s: %w", steerCode(err), err)
+	}
+	jm, ok := jobs.FromContext(ctx)
+	if !ok {
+		return "", fmt.Errorf("subagent.resume_unavailable: resuming a sub-agent needs a background job manager")
+	}
+	handle, err := t.runner.Start(ctx, RunSpec{
+		Title: meta.Name, Task: text, Kind: meta.Kind, Name: meta.Name,
+		Model: meta.Model, Effort: meta.Effort, ResumeRef: ref,
+		ParentMessages: meta.Kind == "task",
+	})
+	if err != nil {
+		return "", fmt.Errorf("subagent.resume_failed: %w", err)
+	}
+	job := startJobForHandle(jm, jobs.SessionFromContext(ctx), meta.Name, handle, true)
+	return fmt.Sprintf("Resumed sub-agent %s in the background as job %s; it starts from its stored conversation, and its result arrives as a new turn. Wait for the job or read_subagent_result with the same ref when it finishes.", ref, job.ID), nil
+}
+
+func resumableStatus(status sessionstore.SubagentStatus) bool {
+	switch status {
+	case sessionstore.SubagentCompleted, sessionstore.SubagentCancelled, sessionstore.SubagentFailed:
+		return true
+	}
+	return false
 }
 
 // Steer sends guidance to a child this process is running. Ownership is the

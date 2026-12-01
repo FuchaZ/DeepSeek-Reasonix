@@ -63,6 +63,8 @@ type agentServices struct {
 	nativeVideo tool.NativeVideoSource
 	// hooks fires PreToolUse / PostToolUse shell hooks around each tool call.
 	hooks ToolHooks
+	// parentNotifier reaches this agent's delegating parent; nil at the root.
+	parentNotifier func(string) bool
 	// asker lets the `ask` tool put questions to the user; nil in headless runs.
 	asker Asker
 	// postureLocked freezes gate and asker; see LockPosture.
@@ -122,6 +124,7 @@ func newAgentServices(
 		sandboxEscape:     sandboxEscape,
 		configWrite:       configWrite,
 		hooks:             hooks,
+		parentNotifier:    opts.ParentNotifier,
 		jobs:              opts.Jobs,
 		memQueue:          opts.MemoryQueue,
 		writeScheduler:    opts.WriteScheduler,

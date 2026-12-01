@@ -39,7 +39,7 @@ Boot 效果测试覆盖关闭时缺席、启用时精确的 schema、读取拒�
 | Tool | Read-only | Description |
 | --- | --- | --- |
 | `bash` | false | Execute a command in the shell and return combined stdout/stderr. Use for builds, tests, git, package managers, etc. To read or modify a file use read_file / edit_file / write_file — never Get-Content, cat, sed, head/tail or a shell redirect. read_file returns up to 2000 lines per call, each prefixed with its line number, and those numbers are what edit_file targets; paging a file through the shell instead costs one round trip per chunk and yields no line anchors. To search, call tool:grep (contents) or tool:glob (names) through use_capability — not grep, rg or find in the shell; the built-ins honor .gitignore and cap their output. A pipeline over another command's output (git log \| grep) is the exception. |
-| `bash_output` | true | Read new output from a background job started with bash(run_in_background=true) or spawn_agents(run_in_background=true). Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time. |
+| `bash_output` | true | Read new output from a background job started with bash(run_in_background=true) or spawn_agents, including a subagent job a foreground call left running after guidance. Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time. |
 | `browser_act` | false | Operate a page with real input. Ordered steps stop at the first failure; target by ref, or screenshot x/y. Returns results, page errors and changes. fill replaces, type inserts; press takes keys like Enter or Control+a; select sets a <select>; scroll takes delta_y or delta_x; drag ends at to_ref or to_x/to_y; upload gives a file input workspace files; dialog answers prompts; eval executes arbitrary page JavaScript from script and awaits promises; resize sets the viewport to width×height; back, forward and reload move this tab. |
 | `browser_open` | false | Load a page and return its snapshot, one element per line with [eN] refs. url: http(s), about:blank or a workspace file; no url switches to tab; close closes. The user sees tabs: web_fetch reads static text, close tabs when done. |
 | `browser_read` | true | Read a browser page: snapshot (default; page with offset/limit, or ref for one subtree; a repeat of an unchanged page carries its identifiers, force=true returns the lines), find (lines carrying text, with their refs), screenshot (browser_act x/y use its pixels, and the person is shown it too), logs (errors since you last read them), network (what it requested and what came back; text narrows by URL), tabs. |
@@ -55,7 +55,7 @@ Boot 效果测试覆盖关闭时缺席、启用时精确的 schema、读取拒�
 | `glob` | true | Find files matching a glob pattern (e.g. "*.go", "internal/*/*.go", "**/*.test.ts"). Supports shell metacharacters * ? [] and the recursive ** pattern. |
 | `grep` | true | Search for a regular expression in a file, or recursively under a directory (skips hidden files and files matched by .gitignore). Returns matching lines as path:line:text, capped at 200 matches. Ignored paths are searched only when nothing else matched; such matches say so, so an empty answer means absent rather than filtered. |
 | `import_web_image` | false | Import web_fetch image_url from source url into new path. Validates PNG/JPEG/GIF/WebP. Returns image {path,alt,source} for render_surface. Match extension. |
-| `kill_shell` | false | Terminate a running background job (bash or task) started with run_in_background. A no-op if the job has already finished or the id is unknown. |
+| `kill_shell` | false | Terminate a running background job (bash or subagent) started with run_in_background, or a subagent job a foreground call left running after guidance. A no-op if the job has already finished or the id is unknown. |
 | `ls` | true | List the entries of a directory. Directories are shown with a trailing slash; files show their byte size. Set recursive=true to list all nested files depth-first (skips .git/node_modules). |
 | `move_file` | false | Move or rename a file from source_path to destination_path. Creates the destination parent directory as needed. Use instead of shell mv, Move-Item, or ren for file moves so workspace confinement and file-edit permissions apply. |
 | `multi_edit` | false | Apply a list of edits to a single file atomically: each edit runs against the result of the previous one, all in memory; the file is rewritten only if every edit succeeds. Cheaper and safer than chaining edit_file calls — a failure in step 3 leaves the file untouched instead of half-edited. |
@@ -66,7 +66,7 @@ Boot 效果测试覆盖关闭时缺席、启用时精确的 schema、读取拒�
 | `render_chart` | true | Show the user a chart inline. Rows hold only numbers, strings and nulls; no URLs, markup or colours. Returns a chart_id and a text summary, not the rows. |
 | `todo_write` | true | Record and update a structured task list for the current work. Send the COMPLETE list every call — it replaces the previous one. Use it to plan multi-step work and show progress: keep exactly one item in_progress at a time, and flip an item to completed the moment it's done (don't batch completions). Skip it for trivial single-step tasks. The list is two-level: a `level` 0 item is a PHASE (a milestone) and the `level` 1 items after it are its concrete sub-steps. COPY `step_id` VERBATIM for every item that already has one: it is how a completion stays attached to its step when you retitle it, insert a step above it, or reorder the list. Give a new item a fresh unique id (e.g. "plan_step_07"); never reuse or renumber an existing one. |
 | `update_goal` | true | Report this turn's disposition for the active goal. Call it at the end of every goal turn instead of using prose markers: `continue` (work is ongoing — give a concrete next_action), `complete` (the request is fully done, output format and constraints satisfied, and verification was attempted or reported unavailable), or `blocked` (only the user can unblock: missing user-only information, an irreversible/externally visible operation, or changed scope). The host validates your claim against Delivery acceptance criteria and decides whether to continue automatically. |
-| `wait` | true | Block until background jobs finish, then return each job's status and final output/answer. Returns early when the user sends mid-turn guidance, so you can read it at your next model request; the jobs keep running. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job. |
+| `wait` | true | Block until background jobs finish, then return each job's status and final output/answer. Returns early when the user sends mid-turn guidance, so you can read it at your next model request; the jobs keep running. Use to collect the result of a spawn_agents (background, or a foreground call left running after guidance) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job. |
 | `web_fetch` | true | Read HTTP(S) text. Reduces HTML to text and image candidates for import_web_image; returns JSON/plain text verbatim. |
 | `write_file` | false | Write full file content, overwriting and creating parent directories. Prefer edit_file/multi_edit for partial changes. |
 
@@ -133,7 +133,7 @@ ask, await_user, docs, explore, fleet, forget, history, install_skill, install_s
 
 `read_subagent_result` pages through one referenced final answer by UTF-8 byte offset, so long parallel research remains lossless without injecting every report into the parent context at once.
 
-`send_subagent_message` sends the parent's guidance to a child that is still running, by its ref; the child reads it at its next tool call, and a finished child is read instead.
+`send_subagent_message` sends the parent's guidance to a child by its ref; a running child reads it at its next tool call, and a finished child is resumed in the background from its stored conversation.
 
 `list_subagents` recovers the references themselves when the aggregate that carried them never arrived, which is what an interrupted background fleet leaves behind. References are restricted to the current conversation lineage and workspace.
 
@@ -151,8 +151,8 @@ Every execution setting starts with the same lean provider-visible core: direct
 coding tools, background-shell lifecycle tools, and the stable capability proxy:
 
 `bash`, `bash_output`, `edit_file`, `kill_shell`, `read_file`, `wait`,
-`write_file`, `compress`, `recall` and `context_budget` (when registered), and
-`use_capability`.
+`write_file`, `compress`, `recall` and `context_budget` (when registered),
+`send_subagent_message` (when delegation is enabled), and `use_capability`.
 
 The host-control tools ride the same surface at every setting: `todo_write` and `complete_step` for the task list, and `ask` and `await_user` for the turns that end on the model's terms.
 
@@ -172,5 +172,7 @@ between turns. The golden boot contract records the enabled default surface.
 显式关闭的配置会保留；升级后新增的工具定义会使前缀缓存重新建立一次，轮内工具定义保持不变。
 
 Optional tools (`glob`, `grep`, `ls`, `web_fetch`, MCP, skills, subagents, docs, session history, memory mutation, workflow, and so on) remain in the host registry for dispatch. The model lists, inspects, calls, or declines them via `use_capability` without changing the provider tool list.
+
+`send_subagent_message` is the exception among delegation tools: it is provider-visible when delegation is enabled, because a child already exists by the time the parent needs to relay guidance; `spawn_agents` and `read_subagent_result` stay behind the proxy.
 
 Execution settings change host planning / verification / review policy, not which tools appear on the provider-visible surface. The retired `connect_tool_source` path is no longer registered.

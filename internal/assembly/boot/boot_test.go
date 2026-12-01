@@ -1008,7 +1008,7 @@ model = "x"
 	}
 }
 
-func TestSpawnAgentsChildCarriesTheThreeBaseToolsAndOnlyReadsInPlanMode(t *testing.T) {
+func TestSpawnAgentsChildCarriesTheBaseToolsAndOnlyReadsInPlanMode(t *testing.T) {
 	registerBootTokenProfileTestProvider()
 	for _, plan := range []bool{false, true} {
 		isolateConfigHome(t)
@@ -1051,7 +1051,7 @@ model = "x"
 			t.Fatalf("plan=%v provider requests = %d, want the child's request among them", plan, len(reqs))
 		}
 		child := reqs[1]
-		for _, name := range []string{"read_file", "bash"} {
+		for _, name := range []string{"read_file", "bash", "message_parent"} {
 			if !requestHasTool(child, name) {
 				t.Errorf("plan=%v child lacks %s; tools=%v", plan, name, toolSchemaNames(child.Tools))
 			}

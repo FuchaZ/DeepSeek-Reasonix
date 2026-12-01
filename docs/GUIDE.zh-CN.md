@@ -1719,12 +1719,12 @@ destructive MCP 目标、来自未授权 server 的 reader，以及一切会改�
 会话 lineage 与工作区约束。没有持久化父会话的 headless 运行仍保持 ephemeral，只返回公平
 分配的有界预览，不能生成持久引用。
 
-仍在运行的子代理可以收到补充指示：
+子代理可以收到补充指示：
 
-- 模型调用 `task` 时把 `task_id` 设为该子代理的 `sa_...` 引用、指示写在 `prompt` 里；你则在设置或子代理的界面里发送。
-- 子代理在下一次调用工具时读到它，标明来自委派它的会话（或来自你）；它自己的批准照常生效。
-- 子代理若已结束，`task_id` 的效果与 `continue_from` 相同，接着它的对话继续。
-- 单条大小和每分钟条数由 `max_subagent_steer_bytes`、`max_subagent_steers_per_minute` 限制（只认用户级配置，设置 → 工具 → 给运行中子代理的指示；填 `0` 表示不设上限）。
+- 用 `send_subagent_message`，`ref` 取自 `spawn_agents` 的结果。
+- 运行中的子代理在下一次调用工具时读到它，标明来自委派它的会话；它自己的批准照常生效。
+- 子代理若已结束，`send_subagent_message` 会在后台从它存储的对话恢复它，仍用同一个 ref。
+- 单条大小和频率由内核限额约束（16 KiB、每个子代理每分钟 30 条），没有用户设置。
 - 配对设备不能发送这种指示。
 
 交互式双模型 Planner 使用专用构造路径（`NewPlannerAgent`）：仍阻止 bash、文件写入与普通

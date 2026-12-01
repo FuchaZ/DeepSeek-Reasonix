@@ -51,7 +51,7 @@ type bashOutput struct{ noJobs }
 func (bashOutput) Name() string { return "bash_output" }
 
 func (bashOutput) Description() string {
-	return "Read new output from a background job started with bash(run_in_background=true) or spawn_agents(run_in_background=true). Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time."
+	return "Read new output from a background job started with bash(run_in_background=true) or spawn_agents, including a subagent job a foreground call left running after guidance. Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time."
 }
 
 func (bashOutput) Schema() json.RawMessage {
@@ -183,7 +183,7 @@ type killShell struct{ noJobs }
 func (killShell) Name() string { return "kill_shell" }
 
 func (killShell) Description() string {
-	return "Terminate a running background job (bash or task) started with run_in_background. A no-op if the job has already finished or the id is unknown."
+	return "Terminate a running background job (bash or subagent) started with run_in_background, or a subagent job a foreground call left running after guidance. A no-op if the job has already finished or the id is unknown."
 }
 
 func (killShell) Schema() json.RawMessage {
@@ -224,7 +224,7 @@ type waitJob struct{ noJobs }
 func (waitJob) Name() string { return "wait" }
 
 func (waitJob) Description() string {
-	return "Block until background jobs finish, then return each job's status and final output/answer. Returns early when the user sends mid-turn guidance, so you can read it at your next model request; the jobs keep running. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job."
+	return "Block until background jobs finish, then return each job's status and final output/answer. Returns early when the user sends mid-turn guidance, so you can read it at your next model request; the jobs keep running. Use to collect the result of a spawn_agents (background, or a foreground call left running after guidance) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job."
 }
 
 func (waitJob) Schema() json.RawMessage {
@@ -316,30 +316,8 @@ func (waitJob) Execute(ctx context.Context, args json.RawMessage) (string, error
 // sent. The wait gets its own context: cancelling it stops this observer, never
 // the jobs, whose contexts belong to the manager.
 func waitForJobs(ctx context.Context, jm *jobs.Manager, ids []string, opts jobs.WaitOptions) ([]jobs.Result, jobs.WaitOutcome, bool) {
-	signal, ok := tool.SteerSignalFrom(ctx)
-	if !ok {
-		results, outcome := jm.WaitForSession(ctx, jobs.SessionFromContext(ctx), ids, opts)
-		return results, outcome, false
-	}
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	type waitResult struct {
-		results []jobs.Result
-		outcome jobs.WaitOutcome
-	}
-	done := make(chan waitResult, 1)
-	go func() {
-		results, outcome := jm.WaitForSession(waitCtx, jobs.SessionFromContext(ctx), ids, opts)
-		done <- waitResult{results: results, outcome: outcome}
-	}()
-	select {
-	case got := <-done:
-		return got.results, got.outcome, false
-	case <-signal:
-		cancel()
-		got := <-done
-		return got.results, got.outcome, got.outcome == jobs.WaitCancelled
-	}
+	signal, _ := tool.SteerSignalFrom(ctx)
+	return jm.WaitForSessionSignal(ctx, jobs.SessionFromContext(ctx), ids, opts, signal)
 }
 
 // waitCeilingSeconds caps how long one wait may block. A bounded wait returns

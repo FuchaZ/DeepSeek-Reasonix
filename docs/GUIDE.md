@@ -2302,11 +2302,12 @@ background jobs: the call returns a job id and a `sa_...` reference per child,
 the children keep running across turns, and each result arrives as a later
 turn.
 
-Set `run_in_background=false` to hold the turn until every task finishes; a
-mid-turn message from the user waits for that call. A session without
-background jobs waits in the foreground when the flag is omitted, and an
-explicit background request there is refused. Read a result while it runs, or
-after, with `read_subagent_result`.
+Set `run_in_background=false` to hold the turn until every task finishes. If a
+mid-turn message arrives first, the unfinished children are left running in the
+background, the call returns their job ids, and the message is read at the next
+model request. A session without background jobs waits in the foreground when
+the flag is omitted, and an explicit background request there is refused. Read a
+result while it runs, or after, with `read_subagent_result`.
 
 `read_only_skill` runs an existing skill in an isolated read-only child: only
 read-only research tools plus safe foreground bash, returning only the final
@@ -2355,13 +2356,20 @@ session stays ephemeral: its child gets the preview but no durable reference.
 
 A running sub-agent can be given further instructions with
 `send_subagent_message` and the `ref` from `spawn_agents`: it reads them at its
-next tool call, and the parent run keeps going. The guidance is labelled as
-coming from the parent session, not from you. A finished child cannot take
-guidance; read its answer with `read_subagent_result` instead. Mid-turn
-guidance you type reaches the **parent** turn at its next tool boundary, and a
-`wait` returns early when guidance is waiting so the parent is not held behind
-it. An explicit `run_in_background=false` call still holds the turn until it
-returns, so reserve it for short work.
+next tool call, and the parent run keeps going.
+
+The relay tool is on the provider-visible surface when delegation is enabled;
+`spawn_agents` and `read_subagent_result` are reached through `use_capability`.
+The guidance is labelled as coming from the parent session, not from you.
+
+A finished child is resumed in the background from its stored conversation
+under the same ref; its new result arrives as a later turn.
+`read_subagent_result` reads the latest answer.
+Mid-turn guidance you type reaches the **parent** turn at its next tool
+boundary, and a `wait` returns early when guidance is waiting so the parent is
+not held behind it. An explicit `run_in_background=false` call holds the turn
+only until guidance arrives; then its unfinished children move to the
+background.
 
 The interactive two-model Planner uses a dedicated construction path
 (`NewPlannerAgent`): it still blocks bash, file writers, and ordinary writers,
@@ -2384,10 +2392,13 @@ Delivery evidence/lease guards rather than Planner handoff. `read_only_skill`
 and review sub-agents share the stable proxy schema and connection reuse but
 keep the strict execution gate (`authorized && readOnlyHint &&
 !destructiveHint`). A `spawn_agents` child gets **no** MCP at all: its tool set
-is exactly `read_file` / `write_file` / `bash`, so neither direct `mcp__*`
-schemas nor `use_capability` reach it. Profile `allowed-tools` MCP names convert
-to capability-id allowlists on the proxy; children never inherit dynamic
-`mcp__*` schemas.
+is exactly `read_file` / `write_file` / `bash` plus `message_parent`, so neither
+direct `mcp__*` schemas nor `use_capability` reach it.
+
+`message_parent` sends an interim finding to the parent; the parent reads it as
+host-authored guidance at its next request. Profile `allowed-tools` MCP names
+convert to capability-id allowlists on the proxy; children never inherit
+dynamic `mcp__*` schemas.
 
 Inside a strict child, `use_capability` re-checks the resolved target before
 commit/permission/hooks/execution. An unconnected eligible MCP reader may start

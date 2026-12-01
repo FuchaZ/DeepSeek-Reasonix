@@ -8,8 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"reasonix/internal/contract/event"
 	"reasonix/internal/contract/provider"
+	"reasonix/internal/contract/tool"
 	"reasonix/internal/runtime/agent"
+	"reasonix/internal/state/sessionstore"
+	"reasonix/internal/tools/jobs"
 )
 
 type fakeSteerer struct {
@@ -123,7 +127,7 @@ func TestSubagentMessageToolDeliversAndReportsCodes(t *testing.T) {
 	defer run.Release()
 	st := &fakeSteerer{open: true}
 	store.attachSteerer(run.Ref, st)
-	tool := NewSubagentMessageTool(store, spec.WorkspaceRoot)
+	tool := NewSubagentMessageTool(nil, store, spec.WorkspaceRoot)
 	ctx := agent.WithParentSession(context.Background(), spec.ParentSession)
 
 	out, err := tool.Execute(ctx, json.RawMessage(`{"ref":"`+run.Ref+`","text":"use the cache"}`))
@@ -136,5 +140,65 @@ func TestSubagentMessageToolDeliversAndReportsCodes(t *testing.T) {
 	_, err = tool.Execute(ctx, json.RawMessage(`{"ref":"sa_0000000000000000","text":"x"}`))
 	if err == nil || !strings.Contains(err.Error(), "subagent.not_found") {
 		t.Fatalf("unknown ref = %v, want the not_found code", err)
+	}
+}
+
+func TestSubagentMessageResumesAFinishedChildInTheBackground(t *testing.T) {
+	store, spec := viewFixture(t)
+	run := startedRun(t, store, spec, said(provider.RoleUser, "investigate"))
+	if err := store.SaveCompleted(run); err != nil {
+		t.Fatalf("SaveCompleted: %v", err)
+	}
+	run.Release()
+
+	jm := jobs.NewManager(event.Discard)
+	defer jm.CloseWithGrace(2 * time.Second)
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	registry.Add(fakeTool{name: "write_file"})
+	registry.Add(fakeTool{name: "bash"})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 1, WorkspaceRoot: spec.WorkspaceRoot,
+		Provider: oneTextProvider{}, Store: store, SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	msgTool := NewSubagentMessageTool(runner, store, spec.WorkspaceRoot)
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), spec.ParentSession)
+	ctx = jobs.WithSession(ctx, spec.ParentSession)
+	out, err := msgTool.Execute(ctx, json.RawMessage(`{"ref":"`+run.Ref+`","text":"continue from the prior findings"}`))
+	if err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if !strings.Contains(out, "Resumed sub-agent") || !strings.Contains(out, run.Ref) {
+		t.Fatalf("resume result = %q", out)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	var answer string
+	for {
+		got, status, err := store.ReadResult(run.Ref, spec.ParentSession, spec.WorkspaceRoot)
+		if err == nil && status == sessionstore.SubagentCompleted {
+			answer = got
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("resumed child never completed: answer=%q status=%q err=%v", got, status, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(answer, "done") {
+		t.Fatalf("resumed answer = %q, want the new run's answer", answer)
+	}
+	sess, err := sessionstore.LoadSession(store.sessionPath(run.Ref))
+	if err != nil {
+		t.Fatalf("load resumed transcript: %v", err)
+	}
+	var transcript strings.Builder
+	for _, m := range sess.Snapshot() {
+		transcript.WriteString(m.Content)
+		transcript.WriteString("\n")
+	}
+	if !strings.Contains(transcript.String(), "continue from the prior findings") {
+		t.Fatalf("resumed transcript lost the guidance:\n%s", transcript.String())
 	}
 }
