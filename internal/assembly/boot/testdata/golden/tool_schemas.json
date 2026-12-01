@@ -131,7 +131,7 @@
   },
   {
     "Name": "bash_output",
-    "Description": "Read new output from a background job started with bash(run_in_background=true) or spawn_agents(run_in_background=true). Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time.",
+    "Description": "Read new output from a background job started with bash(run_in_background=true) or spawn_agents, including a subagent job a foreground call left running after guidance. Returns the output produced since the last bash_output call for that job, plus its status (running/done/failed/killed). Does not block. Omit job_id to list the jobs still running, with their kind, label and elapsed time.",
     "ReadOnly": true,
     "Schema": {
       "properties": {
@@ -238,7 +238,7 @@
   },
   {
     "Name": "kill_shell",
-    "Description": "Terminate a running background job (bash or task) started with run_in_background. A no-op if the job has already finished or the id is unknown.",
+    "Description": "Terminate a running background job (bash or subagent) started with run_in_background, or a subagent job a foreground call left running after guidance. A no-op if the job has already finished or the id is unknown.",
     "ReadOnly": false,
     "Schema": {
       "properties": {
@@ -373,6 +373,29 @@
       "required": [
         "text",
         "to"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "Name": "send_subagent_message",
+    "Description": "Send guidance to a sub-agent this session started, using the ref from spawn_agents. A running child reads it at its next tool call and keeps going. A finished child is resumed in the background from its stored conversation under the same ref; its new result arrives as a later turn. The message is framed as coming from the parent session, not the user.",
+    "ReadOnly": false,
+    "Schema": {
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "description": "The sa_... reference from a spawn_agents result.",
+          "type": "string"
+        },
+        "text": {
+          "description": "What the sub-agent should do differently. Keep it short and specific.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "text"
       ],
       "type": "object"
     }
@@ -528,7 +551,7 @@
   },
   {
     "Name": "wait",
-    "Description": "Block until background jobs finish, then return each job's status and final output/answer. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job.",
+    "Description": "Block until background jobs finish, then return each job's status and final output/answer. Returns early when the user sends mid-turn guidance, so you can read it at your next model request; the jobs keep running. Use to collect the result of a spawn_agents (background, or a foreground call left running after guidance) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job.",
     "ReadOnly": true,
     "Schema": {
       "properties": {

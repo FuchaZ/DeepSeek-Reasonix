@@ -198,3 +198,32 @@ func maxInt64(a, b int64) int64 {
 	}
 	return b
 }
+
+// WaitForSessionSignal is WaitForSession with a steer channel: closing signal
+// stops this wait without touching the jobs and reports steered. A nil signal
+// waits exactly like WaitForSession.
+func (m *Manager) WaitForSessionSignal(ctx context.Context, parentSession string, ids []string, opts WaitOptions, signal <-chan struct{}) ([]Result, WaitOutcome, bool) {
+	if signal == nil {
+		results, outcome := m.WaitForSession(ctx, parentSession, ids, opts)
+		return results, outcome, false
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type waitResult struct {
+		results []Result
+		outcome WaitOutcome
+	}
+	done := make(chan waitResult, 1)
+	go func() {
+		results, outcome := m.WaitForSession(waitCtx, parentSession, ids, opts)
+		done <- waitResult{results: results, outcome: outcome}
+	}()
+	select {
+	case got := <-done:
+		return got.results, got.outcome, false
+	case <-signal:
+		cancel()
+		got := <-done
+		return got.results, got.outcome, true
+	}
+}

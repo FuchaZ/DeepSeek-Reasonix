@@ -118,6 +118,9 @@ type Job struct {
 	cancel      context.CancelFunc
 	done        chan struct{}
 	stalled     bool
+	// notifyCompletion lets a terminal event open a turn. A foreground caller
+	// collects its own result and turns this on only if guidance promotes it.
+	notifyCompletion bool
 
 	watches      []*outputWatch
 	artifact     jobArtifact
@@ -331,36 +334,6 @@ func validatePathSegment(name, field string) error {
 	return nil
 }
 
-// startInvalid registers a job that failed validation BEFORE any goroutine or
-// artifact was created. The job is observable to Wait / list calls as Failed
-// with the validation error recorded in artifactErr, and no run goroutine is
-// started so the manager's wg is unaffected.
-func (m *Manager) startInvalid(parentSession, kind, label string, validationErr error, opts ...StartOption) *Job {
-	finishedAt := nowMs()
-	m.mu.Lock()
-	m.seq++
-	id := fmt.Sprintf("invalid-%d", m.seq)
-	j := &Job{
-		ID:          id,
-		Kind:        kind,
-		Label:       label,
-		SessionID:   parentSession,
-		status:      Running,
-		times:       jobTimes{started: finishedAt, activity: finishedAt, finished: finishedAt},
-		runReturned: true,
-		cancel:      func() {},
-		done:        make(chan struct{}),
-		artifact:    jobArtifact{complete: false, err: validationErr.Error()},
-	}
-	applyOptions(j, opts)
-	key := jobKey(parentSession, id)
-	m.jobs[key] = j
-	m.order = append(m.order, key)
-	m.mu.Unlock()
-	m.finishUninvokedJob(j, Failed, validationErr)
-	return j
-}
-
 // StartForSession launches a job owned by parentSession. Session-scoped readers
 // only see jobs whose owner matches the active session.
 func (m *Manager) StartForSession(parentSession, kind, label string, run func(ctx context.Context, out io.Writer) (string, error), opts ...StartOption) *Job {
@@ -379,15 +352,16 @@ func (m *Manager) StartForSession(parentSession, kind, label string, run func(ct
 	startedAt := nowMs()
 	logPath, metaPath, file, artifactErr := m.openArtifactLocked(parentSession, id)
 	j := &Job{
-		ID:        id,
-		Kind:      kind,
-		Label:     label,
-		SessionID: parentSession,
-		status:    Running,
-		times:     jobTimes{started: startedAt, activity: startedAt},
-		cancel:    cancel,
-		done:      make(chan struct{}),
-		artifact:  jobArtifact{path: logPath, metaPath: metaPath, file: file, complete: artifactErr == "", err: artifactErr},
+		ID:               id,
+		Kind:             kind,
+		Label:            label,
+		SessionID:        parentSession,
+		status:           Running,
+		times:            jobTimes{started: startedAt, activity: startedAt},
+		cancel:           cancel,
+		done:             make(chan struct{}),
+		notifyCompletion: true,
+		artifact:         jobArtifact{path: logPath, metaPath: metaPath, file: file, complete: artifactErr == "", err: artifactErr},
 	}
 	applyOptions(j, opts)
 	ctx = WithSession(ctx, parentSession)

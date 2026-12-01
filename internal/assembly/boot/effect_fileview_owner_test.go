@@ -24,7 +24,7 @@ func (p *routedByTools) Stream(ctx context.Context, req provider.Request) (<-cha
 		close(ch)
 		return ch, nil
 	}
-	if len(req.Tools) > 3 {
+	if len(req.Tools) > 4 {
 		return p.parent.Stream(ctx, req)
 	}
 	return p.child.Stream(ctx, req)
@@ -47,7 +47,7 @@ func TestEffectChildReadCannotRefreshParentFileView(t *testing.T) {
 				t.Error(err)
 			}
 			return browserCall("delegate", "spawn_agents", map[string]any{
-				"tasks": []map[string]any{{"title": "read", "task": "Read notes.md"}},
+				"tasks": []map[string]any{{"title": "read", "task": "Read notes.md"}}, "run_in_background": false,
 			})
 		},
 		func(string) *provider.ToolCall {

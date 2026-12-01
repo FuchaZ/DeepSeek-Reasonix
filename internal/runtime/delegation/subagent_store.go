@@ -92,6 +92,10 @@ type SubagentStore struct {
 	// live holds the conversation of every run this process is executing, so a
 	// reader sees a child while it works: its file is written only at the end.
 	live map[string]*liveRun
+	// steerSent counts guidance delivered to each live ref in the last minute.
+	steerSent map[string][]time.Time
+	// steerNow is the rate window's clock; nil uses time.Now.
+	steerNow func() time.Time
 }
 
 func NewSubagentStore(dir string) *SubagentStore {
@@ -290,6 +294,75 @@ func (s *SubagentStore) PrepareFresh(spec SubagentSpec) (*SubagentRun, error) {
 	now := time.Now().UTC()
 	meta := metaFromSpec(ref, sessionstore.SubagentRunning, now, now, spec)
 	return &SubagentRun{Ref: ref, Session: sessionstore.NewSession(spec.SystemPrompt), Meta: meta, store: s, release: release}, nil
+}
+
+// PrepareResume reopens a finished child's stored conversation under the same
+// ref, for a new run that appends the guidance. The old execution and parent
+// call are recorded from spec; the conversation and system prompt stay.
+func (s *SubagentStore) PrepareResume(ref string, spec SubagentSpec) (*SubagentRun, error) {
+	if s == nil || !sessionstore.ValidSubagentRef(strings.TrimSpace(ref)) {
+		return nil, ErrSubagentNotFound
+	}
+	ref = strings.TrimSpace(ref)
+	if err := requireParentSession(spec); err != nil {
+		return nil, err
+	}
+	if err := requireExecution(spec); err != nil {
+		return nil, err
+	}
+	meta, err := s.LoadMeta(ref)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrSubagentNotFound
+		}
+		return nil, err
+	}
+	meta.Ref = ref
+	if err := s.checkOwner(ref, meta, spec.ParentSession, spec.WorkspaceRoot); err != nil {
+		return nil, err
+	}
+	switch meta.Status {
+	case sessionstore.SubagentCompleted, sessionstore.SubagentCancelled, sessionstore.SubagentFailed:
+	default:
+		return nil, fmt.Errorf("%w: the stored run is %s", ErrSubagentSettling, meta.Status)
+	}
+	sess, err := sessionstore.LoadSession(s.sessionPath(ref))
+	if err != nil {
+		return nil, fmt.Errorf("load subagent transcript %q: %w", ref, err)
+	}
+	if strings.TrimSpace(spec.SystemPrompt) == "" && sess.HasSystemMessage() {
+		spec.SystemPrompt = sess.Messages[0].Content
+	}
+	if spec.Kind == "" {
+		spec.Kind = meta.Kind
+	}
+	if spec.Name == "" {
+		spec.Name = meta.Name
+	}
+	if spec.Model == "" {
+		spec.Model = meta.Model
+	}
+	if spec.Effort == "" {
+		spec.Effort = meta.Effort
+	}
+	if strings.TrimSpace(spec.WorkspaceRoot) == "" {
+		spec.WorkspaceRoot = meta.WorkspaceRoot
+	}
+	release, err := s.lock(ref)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSubagentSettling, err)
+	}
+	created := meta.CreatedAt
+	if created.IsZero() {
+		created = time.Now().UTC()
+	}
+	return &SubagentRun{
+		Ref:     ref,
+		Session: sess,
+		Meta:    metaFromSpec(ref, sessionstore.SubagentRunning, created, time.Now().UTC(), spec),
+		store:   s,
+		release: release,
+	}, nil
 }
 
 func (s *SubagentStore) MarkRunning(run *SubagentRun) error {

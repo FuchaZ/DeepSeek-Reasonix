@@ -110,6 +110,39 @@ func (m *Manager) publishCompletion(ev CompletionEvent) {
 	m.ackCompletion(ev.ID)
 }
 
+// completionNotificationEnabled reports whether this job's terminal event may
+// open a turn in its session. Callers that collect the result themselves start
+// the job with the notification off.
+func (j *Job) completionNotificationEnabled() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.notifyCompletion
+}
+
+// SetCompletionNotification lets a foreground caller promote a job: from now on
+// its terminal event may open a turn. It reports whether the manager still
+// knows the job.
+func (m *Manager) SetCompletionNotification(parentSession, id string, notify bool) bool {
+	j := m.get(parentSession, id)
+	if j == nil {
+		return false
+	}
+	j.mu.Lock()
+	j.notifyCompletion = notify
+	j.mu.Unlock()
+	return true
+}
+
+// publishTerminal publishes ev only when the job may open a turn; otherwise it
+// drops the manager's queued note so the collecting caller is the only reader.
+func (m *Manager) publishTerminal(j *Job, ev CompletionEvent) {
+	if j.completionNotificationEnabled() {
+		m.publishCompletion(ev)
+		return
+	}
+	m.ackCompletion(ev.ID)
+}
+
 // artifactRefLocked is the job's own log path once it is complete. Callers hold
 // j.mu.
 func (j *Job) artifactRefLocked() string {

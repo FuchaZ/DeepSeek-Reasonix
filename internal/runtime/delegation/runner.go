@@ -62,6 +62,12 @@ type RunSpec struct {
 	MaxSteps     int
 	Index        int
 	ReadOnly     bool
+	// ParentMessages gives a spawn_agents child the message_parent channel.
+	// Skill children keep their profile's tool ceiling instead.
+	ParentMessages bool
+	// ResumeRef names a finished child whose stored conversation this run
+	// continues under the same ref.
+	ResumeRef string
 }
 
 type RunOutput struct {
@@ -95,9 +101,11 @@ type RunHandle struct {
 	cancel context.CancelFunc
 	outSet chan struct{}
 	// answer and runErr are what this process's run returned, so a background
-	// job reports the same composed answer (and failure cause) a foreground
-	// call would.
+	// job reports what a foreground call would; read/wrote are the same touched
+	// paths that call carries as structured fields.
 	answer string
+	read   []string
+	wrote  []string
 	runErr error
 }
 
@@ -196,7 +204,7 @@ func (r *Runner) startBackground(ctx context.Context, prep *runPrepare, h *RunHa
 		jobCtx := agent.CarryDelegationContext(ctx, h.ctx)
 		out, err := r.run(jobCtx, prep, h.out)
 		h.mu.Lock()
-		h.answer, h.runErr = out.Answer, err
+		h.answer, h.read, h.wrote, h.runErr = out.Answer, out.Read, out.Wrote, err
 		h.mu.Unlock()
 	}()
 	return done
@@ -244,13 +252,13 @@ func (h *RunHandle) Answer() (string, error) {
 		return "", fmt.Errorf("sub-agent result storage is not available")
 	}
 	h.mu.Lock()
-	answer, runErr := h.answer, h.runErr
+	answer, read, wrote, runErr := h.answer, h.read, h.wrote, h.runErr
 	h.mu.Unlock()
 	// The composed answer carries the host receipts and touched paths, which
 	// the stored final message does not; a background job must report what the
 	// foreground call would.
 	if runErr == nil && answer != "" {
-		return string(sessionstore.SubagentCompleted) + "\n" + answer, nil
+		return string(sessionstore.SubagentCompleted) + "\n" + withTouchedFiles(answer, read, wrote), nil
 	}
 	got, status, err := h.store.ReadResult(h.Ref, h.parent, h.root)
 	if err != nil {
@@ -259,7 +267,37 @@ func (h *RunHandle) Answer() (string, error) {
 		}
 		return "", err
 	}
-	return string(status) + "\n" + got, nil
+	return string(status) + "\n" + withTouchedFiles(got, read, wrote), nil
+}
+
+// Result is what the child's run returned, for a foreground caller that
+// collected the job itself. It does not re-read the stored transcript.
+func (h *RunHandle) Result() (string, []string, []string, error) {
+	if h == nil {
+		return "", nil, nil, fmt.Errorf("sub-agent handle is nil")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.answer, h.read, h.wrote, h.runErr
+}
+
+// withTouchedFiles appends the files a background child read and wrote, the
+// same lists the foreground result carries as structured fields.
+func withTouchedFiles(answer string, read, wrote []string) string {
+	if len(read) == 0 && len(wrote) == 0 {
+		return answer
+	}
+	var b strings.Builder
+	b.WriteString(answer)
+	if len(read) > 0 {
+		b.WriteString("\n\nRead files: ")
+		b.WriteString(strings.Join(read, ", "))
+	}
+	if len(wrote) > 0 {
+		b.WriteString("\n\nWrote files: ")
+		b.WriteString(strings.Join(wrote, ", "))
+	}
+	return b.String()
 }
 
 // runPrepare is everything a child run needs that can be decided before the
@@ -267,19 +305,20 @@ func (h *RunHandle) Answer() (string, error) {
 // it out is what lets the background path hand a ref to the caller before the
 // child has produced anything.
 type runPrepare struct {
-	spec       RunSpec
-	readOnly   bool
-	subReg     *tool.Registry
-	prov       provider.Provider
-	price      *provider.Pricing
-	window     int
-	modelRef   string
-	effortRef  string
-	system     string
-	childDepth int
-	opts       agent.Options
-	name       string
-	run        *SubagentRun
+	spec           RunSpec
+	readOnly       bool
+	subReg         *tool.Registry
+	prov           provider.Provider
+	price          *provider.Pricing
+	window         int
+	modelRef       string
+	effortRef      string
+	system         string
+	childDepth     int
+	opts           agent.Options
+	name           string
+	run            *SubagentRun
+	parentNotifier func(string) bool
 }
 
 func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, error) {
@@ -309,6 +348,9 @@ func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, err
 	if subReg.Len() == 0 {
 		return nil, fmt.Errorf("sub-agent has no tools available")
 	}
+	if spec.ParentMessages {
+		subReg.Add(agent.NewParentMessageTool())
+	}
 	system := firstNonEmpty(spec.SystemPrompt, r.SystemPrompt)
 	system = agent.ChildCompositionPrompt(ctx, system)
 	run, err := r.prepare(ctx, spec, system, subReg, modelRef, effortRef)
@@ -325,10 +367,12 @@ func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, err
 	}
 	// A sub-agent runs at the model's automatic depth: it does not take the
 	// parent turn's request-scoped effort, which is the parent's own choice.
+	parentNotifier, _ := tool.SelfNotifierFrom(ctx)
 	return &runPrepare{
 		spec: spec, readOnly: readOnly, subReg: subReg, prov: prov, price: price, window: window,
 		modelRef: modelRef, effortRef: effortRef, system: system, childDepth: childDepth,
 		opts: opts, name: firstNonEmpty(spec.Name, spec.Title, "task"), run: run,
+		parentNotifier: parentNotifier,
 	}, nil
 }
 
@@ -373,7 +417,23 @@ func (r *Runner) run(ctx context.Context, prep *runPrepare, out io.Writer) (RunO
 		defer close(stop)
 		go tracker.heartbeat(ctx, stop, subagentHeartbeat)
 	}
-	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+prep.spec.Task, prep.opts, newChildSink(parent, tracker))
+	opts := prep.opts
+	if prep.parentNotifier != nil {
+		label := prep.name
+		opts.ParentNotifier = func(text string) bool {
+			return prep.parentNotifier("From sub-agent " + label + ":\n" + text)
+		}
+	}
+	if r.Store != nil && prep.run.Ref != "" {
+		previous := opts.OnStart
+		opts.OnStart = func(st agent.Steerer) {
+			if previous != nil {
+				previous(st)
+			}
+			r.Store.attachSteerer(prep.run.Ref, st)
+		}
+	}
+	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+prep.spec.Task, opts, newChildSink(parent, tracker))
 	tracker.finish(ctx.Err() != nil, err)
 	if err != nil {
 		return RunOutput{Ref: prep.run.Ref}, joinErr(err, r.Store.saveCancelledOrFailed(prep.run, ctx))
@@ -388,6 +448,9 @@ func (r *Runner) run(ctx context.Context, prep *runPrepare, out io.Writer) (RunO
 func (r *Runner) prepare(ctx context.Context, spec RunSpec, system string, subReg *tool.Registry, modelRef, effortRef string) (*SubagentRun, error) {
 	parentSession := strings.TrimSpace(agent.ParentSession(ctx))
 	if r.Store == nil || parentSession == "" {
+		if spec.ResumeRef != "" {
+			return nil, fmt.Errorf("a resumed sub-agent needs a persisted parent session")
+		}
 		return EphemeralSubagentRun(system), nil
 	}
 	parentID, _, _, _ := agent.CallContext(ctx)
@@ -395,7 +458,7 @@ func (r *Runner) prepare(ctx context.Context, spec RunSpec, system string, subRe
 	if r.Identity != nil {
 		model, effort = r.Identity(modelRef, effortRef)
 	}
-	return r.Store.PrepareFresh(SubagentSpec{
+	prepared := SubagentSpec{
 		Kind:             firstNonEmpty(spec.Kind, "task"),
 		Name:             firstNonEmpty(spec.Name, spec.Title, "task"),
 		WorkspaceRoot:    r.WorkspaceRoot,
@@ -408,7 +471,15 @@ func (r *Runner) prepare(ctx context.Context, spec RunSpec, system string, subRe
 		ToolContext:      childToolIdentityContext(ctx),
 		Model:            model,
 		Effort:           effort,
-	})
+		ResumedFrom:      spec.ResumeRef,
+	}
+	if spec.ResumeRef != "" {
+		// The stored conversation carries its own system prompt; let the store
+		// read it rather than replacing it with this runner's default.
+		prepared.SystemPrompt = ""
+		return r.Store.PrepareResume(spec.ResumeRef, prepared)
+	}
+	return r.Store.PrepareFresh(prepared)
 }
 
 var subagentBaseTools = []string{"read_file", "write_file", "bash"}

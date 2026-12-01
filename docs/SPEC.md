@@ -663,11 +663,21 @@ on the parent's provider, except that a turn carrying images routes them to the
 configured vision role.
 
 `spawn_agents` takes 1–8 independent tasks, each in its own fresh session with
-`read_file` / `write_file` / `bash`, and runs them concurrently. It is
-foreground by default; `run_in_background` starts each child under a session
-job and returns a ref plus a job id per child, so the child outlives the turn
-and its result opens a later turn. Profile names are resolved at runtime from
-the Skill store and must never enter tool schemas or the parent system prompt;
+`read_file` / `write_file` / `bash` / `message_parent`, and runs them
+concurrently. `message_parent` lets a child report an interim finding to the
+parent without ending its run. In a session
+with background jobs it starts each child under a session job by default and
+returns a ref plus a job id per child, so the child outlives the turn and its
+result opens a later turn.
+
+`run_in_background=false` holds the turn until every task finishes. If guidance
+arrives first, the unfinished children keep running as background jobs, the call
+returns their job ids, and the parent reads the guidance at its next request. A
+session without background jobs waits in the foreground when the flag is
+omitted, and an explicit background request there is refused.
+
+Profile names are resolved at runtime from the Skill store and must never enter
+tool schemas or the parent system prompt;
 `run_skill` and `read_only_skill` take the identifier directly. Custom and
 named built-in profile bodies are the full child system prompt (no implicit
 concise default). In a persisted parent session, children save independent
@@ -675,6 +685,16 @@ transcripts; the aggregate carries bounded previews and stable refs, and
 `read_subagent_result` pages a referenced answer by UTF-8 byte offset under the
 current conversation-lineage/workspace boundary — or returns a running child's
 partial record, labelled as not an answer.
+A child can be sent guidance with `send_subagent_message` by its ref. A running
+child reads it at its next tool call, framed as coming from the parent session
+rather than the user. A finished child is resumed in the background from its
+stored conversation under the same ref.
+
+The relay tool is provider-visible when delegation is enabled; the other
+delegation tools stay behind `use_capability`.
+
+`read_subagent_result` reads the latest answer. `wait` returns early when
+mid-turn guidance is waiting, so the parent is not held behind a background job.
 Headless runs remain ephemeral and return fair bounded previews without refs.
 See [Subagent profiles](./SUBAGENT_PROFILES.md)
 for the user-facing command and file-format contract.
@@ -767,7 +787,7 @@ A child inherits nothing implicitly. What it receives is exactly this:
 | Completion contract | appended to a writer's task turn (§3.11) |
 | Delegation guidance | `<subagent-context>` on a nested child's fresh session |
 | Plan-mode marker, reasoning/response language | run options, when set |
-| A prior transcript | none — every child starts fresh; `continue_from` / `fork_from` are refused |
+| A prior transcript | none for a new child; `continue_from` / `fork_from` are refused. A finished child is resumed only by `send_subagent_message`, under its own ref |
 | A dependency's final answer | `<upstream-results>` on the first user turn, only for a fleet item that declared `depends_on` (§3.14) |
 
 Not inherited, by construction: `REASONIX.md`, `AGENTS.md`, `CLAUDE.md`, project

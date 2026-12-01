@@ -130,6 +130,9 @@ type Options struct {
 	// runs, so the host can reach it while it works. Nothing else about the run
 	// changes: the guidance it admits is read at the next tool boundary.
 	OnStart func(Steerer)
+	// ParentNotifier sends a message to the agent that delegated this run. A
+	// child's message_parent tool uses it; nil means this agent has no parent.
+	ParentNotifier func(text string) bool
 	// ObserveRoot is where an unclassified call's effect is observed by walking
 	// the workspace before and after it. Set it only for an agent no other
 	// foreground writer runs beside; empty falls back to WriteWorkspaceRoot.

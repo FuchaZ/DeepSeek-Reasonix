@@ -959,8 +959,9 @@ and `PreCompact` fire in every agent a session runs. Each fires under a
 - bracket any foreground call that dispatches sub-agents — `spawn_agents`,
   `run_skill`, `read_only_skill` — decided by the call's delegation profile
   rather than its tool name;
-- do not fire for a `run_in_background` call: it returns a job id at once, so
-  the child's end is reported by the job, not inside this turn;
+- do not fire for a background call (the default, or `run_in_background=true`):
+  it returns a job id at once, so the child's end is reported by the job, not
+  inside this turn;
 - carry the call's id as `callId`, so a consumer can pair them;
 - `SubagentStop` fires on every end: answer, failure, cancel or refusal;
 - neither can block: exit 2 only warns.
@@ -2296,11 +2297,17 @@ whose `allowed-tools` names one. `max_subagent_concurrency` and
 cannot set any of the three. A 429 under heavy parallelism is retried with
 backoff and `Retry-After`.
 
-`spawn_agents` runs in the foreground by default: the call returns once every
-task has finished, and a mid-turn message from the user waits for it. Set
-`run_in_background` for work that may take minutes — the call then returns a job
-id and a `sa_...` reference per child, and each result arrives as a later turn.
-Read one while it runs, or after, with `read_subagent_result`.
+`spawn_agents` runs in the background by default when the session has
+background jobs: the call returns a job id and a `sa_...` reference per child,
+the children keep running across turns, and each result arrives as a later
+turn.
+
+Set `run_in_background=false` to hold the turn until every task finishes. If a
+mid-turn message arrives first, the unfinished children are left running in the
+background, the call returns their job ids, and the message is read at the next
+model request. A session without background jobs waits in the foreground when
+the flag is omitted, and an explicit background request there is refused. Read a
+result while it runs, or after, with `read_subagent_result`.
 
 `read_only_skill` runs an existing skill in an isolated read-only child: only
 read-only research tools plus safe foreground bash, returning only the final
@@ -2347,12 +2354,22 @@ that reference and page by `offset_bytes`; results are scoped to the current
 conversation lineage and workspace. A headless run without a persisted parent
 session stays ephemeral: its child gets the preview but no durable reference.
 
-A running sub-agent cannot be given further instructions: there is no steering
-channel to it. Its conversation is readable from the sub-agent view while it
-runs, and a finished child's transcript is what `read_subagent_result` pages.
+A running sub-agent can be given further instructions with
+`send_subagent_message` and the `ref` from `spawn_agents`: it reads them at its
+next tool call, and the parent run keeps going.
+
+The relay tool is on the provider-visible surface when delegation is enabled;
+`spawn_agents` and `read_subagent_result` are reached through `use_capability`.
+The guidance is labelled as coming from the parent session, not from you.
+
+A finished child is resumed in the background from its stored conversation
+under the same ref; its new result arrives as a later turn.
+`read_subagent_result` reads the latest answer.
 Mid-turn guidance you type reaches the **parent** turn at its next tool
-boundary — which for a foreground `spawn_agents` call is after it returns, one
-more reason to use `run_in_background` for long work.
+boundary, and a `wait` returns early when guidance is waiting so the parent is
+not held behind it. An explicit `run_in_background=false` call holds the turn
+only until guidance arrives; then its unfinished children move to the
+background.
 
 The interactive two-model Planner uses a dedicated construction path
 (`NewPlannerAgent`): it still blocks bash, file writers, and ordinary writers,
@@ -2375,10 +2392,13 @@ Delivery evidence/lease guards rather than Planner handoff. `read_only_skill`
 and review sub-agents share the stable proxy schema and connection reuse but
 keep the strict execution gate (`authorized && readOnlyHint &&
 !destructiveHint`). A `spawn_agents` child gets **no** MCP at all: its tool set
-is exactly `read_file` / `write_file` / `bash`, so neither direct `mcp__*`
-schemas nor `use_capability` reach it. Profile `allowed-tools` MCP names convert
-to capability-id allowlists on the proxy; children never inherit dynamic
-`mcp__*` schemas.
+is exactly `read_file` / `write_file` / `bash` plus `message_parent`, so neither
+direct `mcp__*` schemas nor `use_capability` reach it.
+
+`message_parent` sends an interim finding to the parent; the parent reads it as
+host-authored guidance at its next request. Profile `allowed-tools` MCP names
+convert to capability-id allowlists on the proxy; children never inherit
+dynamic `mcp__*` schemas.
 
 Inside a strict child, `use_capability` re-checks the resolved target before
 commit/permission/hooks/execution. An unconnected eligible MCP reader may start
