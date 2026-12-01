@@ -83,6 +83,7 @@ func (a *Agent) toolCallContext(ctx context.Context, plan *toolCallPlan) context
 	cctx = tool.WithProgress(cctx, func(chunk string) {
 		a.svc.sink.Emit(event.Event{Kind: event.ToolProgress, Tool: event.Tool{ID: callID, Output: chunk}})
 	})
+	cctx = tool.WithSteerSignal(cctx, a.steer.signal())
 	return cctx
 }
 

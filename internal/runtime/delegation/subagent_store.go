@@ -92,6 +92,10 @@ type SubagentStore struct {
 	// live holds the conversation of every run this process is executing, so a
 	// reader sees a child while it works: its file is written only at the end.
 	live map[string]*liveRun
+	// steerSent counts guidance delivered to each live ref in the last minute.
+	steerSent map[string][]time.Time
+	// steerNow is the rate window's clock; nil uses time.Now.
+	steerNow func() time.Time
 }
 
 func NewSubagentStore(dir string) *SubagentStore {

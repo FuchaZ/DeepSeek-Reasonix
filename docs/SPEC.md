@@ -675,6 +675,13 @@ transcripts; the aggregate carries bounded previews and stable refs, and
 `read_subagent_result` pages a referenced answer by UTF-8 byte offset under the
 current conversation-lineage/workspace boundary — or returns a running child's
 partial record, labelled as not an answer.
+A running child can be sent guidance with `send_subagent_message` by its ref.
+It reads the guidance at its next tool call, framed as coming from the parent
+session rather than the user.
+
+A finished child is read through `read_subagent_result`, not messaged. `wait`
+returns early when mid-turn guidance is waiting, so the parent is not held
+behind a background job.
 Headless runs remain ephemeral and return fair bounded previews without refs.
 See [Subagent profiles](./SUBAGENT_PROFILES.md)
 for the user-facing command and file-format contract.

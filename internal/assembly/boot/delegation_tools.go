@@ -7,5 +7,6 @@ import (
 
 func addDelegationTools(reg *tool.Registry, runner *delegation.Runner, store *delegation.SubagentStore, root string) {
 	reg.Add(delegation.NewSpawner(runner))
+	reg.Add(delegation.NewSubagentMessageTool(store, root))
 	reg.Add(delegation.NewSubagentResultTool(store, root))
 }

@@ -373,7 +373,17 @@ func (r *Runner) run(ctx context.Context, prep *runPrepare, out io.Writer) (RunO
 		defer close(stop)
 		go tracker.heartbeat(ctx, stop, subagentHeartbeat)
 	}
-	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+prep.spec.Task, prep.opts, newChildSink(parent, tracker))
+	opts := prep.opts
+	if r.Store != nil && prep.run.Ref != "" {
+		previous := opts.OnStart
+		opts.OnStart = func(st agent.Steerer) {
+			if previous != nil {
+				previous(st)
+			}
+			r.Store.attachSteerer(prep.run.Ref, st)
+		}
+	}
+	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+prep.spec.Task, opts, newChildSink(parent, tracker))
 	tracker.finish(ctx.Err() != nil, err)
 	if err != nil {
 		return RunOutput{Ref: prep.run.Ref}, joinErr(err, r.Store.saveCancelledOrFailed(prep.run, ctx))

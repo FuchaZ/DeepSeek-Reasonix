@@ -66,7 +66,7 @@ Boot 效果测试覆盖关闭时缺席、启用时精确的 schema、读取拒�
 | `render_chart` | true | Show the user a chart inline. Rows hold only numbers, strings and nulls; no URLs, markup or colours. Returns a chart_id and a text summary, not the rows. |
 | `todo_write` | true | Record and update a structured task list for the current work. Send the COMPLETE list every call — it replaces the previous one. Use it to plan multi-step work and show progress: keep exactly one item in_progress at a time, and flip an item to completed the moment it's done (don't batch completions). Skip it for trivial single-step tasks. The list is two-level: a `level` 0 item is a PHASE (a milestone) and the `level` 1 items after it are its concrete sub-steps. COPY `step_id` VERBATIM for every item that already has one: it is how a completion stays attached to its step when you retitle it, insert a step above it, or reorder the list. Give a new item a fresh unique id (e.g. "plan_step_07"); never reuse or renumber an existing one. |
 | `update_goal` | true | Report this turn's disposition for the active goal. Call it at the end of every goal turn instead of using prose markers: `continue` (work is ongoing — give a concrete next_action), `complete` (the request is fully done, output format and constraints satisfied, and verification was attempted or reported unavailable), or `blocked` (only the user can unblock: missing user-only information, an irreversible/externally visible operation, or changed scope). The host validates your claim against Delivery acceptance criteria and decides whether to continue automatically. |
-| `wait` | true | Block until background jobs finish, then return each job's status and final output/answer. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job. |
+| `wait` | true | Block until background jobs finish, then return each job's status and final output/answer. Returns early when the user sends mid-turn guidance, so you can read it at your next model request; the jobs keep running. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job. |
 | `web_fetch` | true | Read HTTP(S) text. Reduces HTML to text and image candidates for import_web_image; returns JSON/plain text verbatim. |
 | `write_file` | false | Write full file content, overwriting and creating parent directories. Prefer edit_file/multi_edit for partial changes. |
 
@@ -132,6 +132,8 @@ ask, await_user, docs, explore, fleet, forget, history, install_skill, install_s
 `parallel_tasks` and `fleet` keep their combined result below the single-tool output limit by returning a fair preview and a stable `Subagent reference` for every persisted child.
 
 `read_subagent_result` pages through one referenced final answer by UTF-8 byte offset, so long parallel research remains lossless without injecting every report into the parent context at once.
+
+`send_subagent_message` sends the parent's guidance to a child that is still running, by its ref; the child reads it at its next tool call, and a finished child is read instead.
 
 `list_subagents` recovers the references themselves when the aggregate that carried them never arrived, which is what an interrupted background fleet leaves behind. References are restricted to the current conversation lineage and workspace.
 

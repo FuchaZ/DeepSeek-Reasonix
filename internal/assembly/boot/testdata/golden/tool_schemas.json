@@ -528,7 +528,7 @@
   },
   {
     "Name": "wait",
-    "Description": "Block until background jobs finish, then return each job's status and final output/answer. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job.",
+    "Description": "Block until background jobs finish, then return each job's status and final output/answer. Returns early when the user sends mid-turn guidance, so you can read it at your next model request; the jobs keep running. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job.",
     "ReadOnly": true,
     "Schema": {
       "properties": {

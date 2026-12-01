@@ -224,7 +224,7 @@ type waitJob struct{ noJobs }
 func (waitJob) Name() string { return "wait" }
 
 func (waitJob) Description() string {
-	return "Block until background jobs finish, then return each job's status and final output/answer. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job."
+	return "Block until background jobs finish, then return each job's status and final output/answer. Returns early when the user sends mid-turn guidance, so you can read it at your next model request; the jobs keep running. Use to collect the result of a spawn_agents(run_in_background=true) or bash(run_in_background=true) before continuing. Omit job_ids to wait for every running job."
 }
 
 func (waitJob) Schema() json.RawMessage {
@@ -269,7 +269,7 @@ func (waitJob) Execute(ctx context.Context, args json.RawMessage) (string, error
 		}
 		opts.Match = re
 	}
-	results, outcome := jm.WaitForSession(ctx, jobs.SessionFromContext(ctx), p.JobIDs, opts)
+	results, outcome, steered := waitForJobs(ctx, jm, p.JobIDs, opts)
 	if len(results) == 0 {
 		return "No background jobs to wait for.", nil
 	}
@@ -303,10 +303,43 @@ func (waitJob) Execute(ctx context.Context, args json.RawMessage) (string, error
 			b.WriteString("\n" + r.Output)
 		}
 	}
+	if steered && running {
+		b.WriteString("\n\nReturned early: mid-turn guidance is waiting, so this wait stopped watching. The jobs keep running; read the guidance at your next model request, then wait again if you still need their results.")
+	}
 	if running {
 		b.WriteString(resumeNote(ctx, jm))
 	}
 	return b.String(), jobsFailed(results)
+}
+
+// waitForJobs waits on the jobs, but not past guidance the user has already
+// sent. The wait gets its own context: cancelling it stops this observer, never
+// the jobs, whose contexts belong to the manager.
+func waitForJobs(ctx context.Context, jm *jobs.Manager, ids []string, opts jobs.WaitOptions) ([]jobs.Result, jobs.WaitOutcome, bool) {
+	signal, ok := tool.SteerSignalFrom(ctx)
+	if !ok {
+		results, outcome := jm.WaitForSession(ctx, jobs.SessionFromContext(ctx), ids, opts)
+		return results, outcome, false
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type waitResult struct {
+		results []jobs.Result
+		outcome jobs.WaitOutcome
+	}
+	done := make(chan waitResult, 1)
+	go func() {
+		results, outcome := jm.WaitForSession(waitCtx, jobs.SessionFromContext(ctx), ids, opts)
+		done <- waitResult{results: results, outcome: outcome}
+	}()
+	select {
+	case got := <-done:
+		return got.results, got.outcome, false
+	case <-signal:
+		cancel()
+		got := <-done
+		return got.results, got.outcome, got.outcome == jobs.WaitCancelled
+	}
 }
 
 // waitCeilingSeconds caps how long one wait may block. A bounded wait returns

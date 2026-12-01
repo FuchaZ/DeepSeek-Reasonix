@@ -2347,11 +2347,14 @@ that reference and page by `offset_bytes`; results are scoped to the current
 conversation lineage and workspace. A headless run without a persisted parent
 session stays ephemeral: its child gets the preview but no durable reference.
 
-A running sub-agent cannot be given further instructions: there is no steering
-channel to it. Its conversation is readable from the sub-agent view while it
-runs, and a finished child's transcript is what `read_subagent_result` pages.
-Mid-turn guidance you type reaches the **parent** turn at its next tool
-boundary — which for a foreground `spawn_agents` call is after it returns, one
+A running sub-agent can be given further instructions with
+`send_subagent_message` and the `ref` from `spawn_agents`: it reads them at its
+next tool call, and the parent run keeps going. The guidance is labelled as
+coming from the parent session, not from you. A finished child cannot take
+guidance; read its answer with `read_subagent_result` instead. Mid-turn
+guidance you type reaches the **parent** turn at its next tool boundary, and a
+`wait` returns early when guidance is waiting so the parent is not held behind
+it. A foreground `spawn_agents` call still holds the turn until it returns, one
 more reason to use `run_in_background` for long work.
 
 The interactive two-model Planner uses a dedicated construction path

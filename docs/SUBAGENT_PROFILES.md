@@ -72,6 +72,8 @@ run_skill(name="doc-rewriter", arguments="rewrite docs/01.md")
   in a fresh session with `read_file`/`write_file`/`bash`. It runs in the
   foreground by default; `run_in_background` returns at once with a job id per
   child and delivers each result as a later turn.
+- A running child can be guided by its `ref` with `send_subagent_message`; it
+  reads the message at its next tool call.
 - Session defaults: `agent.max_subagent_concurrency` and
   `agent.max_parallel_writers` are 0 (no limit) unless you set them.
 

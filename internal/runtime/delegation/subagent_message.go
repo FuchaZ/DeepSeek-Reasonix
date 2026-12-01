@@ -1,0 +1,171 @@
+package delegation
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"reasonix/internal/runtime/agent"
+	"reasonix/internal/state/sessionstore"
+)
+
+var (
+	ErrSubagentNotRunning = errors.New("that sub-agent is not running, so it cannot read guidance")
+	ErrSubagentSettling   = errors.New("that sub-agent cannot take guidance this moment (it is starting or finishing); send it again shortly, or wait for its result")
+	ErrSteerEmpty         = errors.New("guidance for a sub-agent needs some text")
+	ErrSteerTooLarge      = errors.New("that guidance is larger than the limit for one message to a sub-agent")
+	ErrSteerRateLimited   = errors.New("too much guidance was sent to this sub-agent in the last minute")
+)
+
+const (
+	maxSubagentSteerBytes      = 16 * 1024
+	maxSubagentSteersPerMinute = 30
+)
+
+// SubagentMessageTool sends the parent's guidance to a child run that is still
+// working. It is not a continuation: the child reads it at its next tool call,
+// and a finished run has to be read through read_subagent_result.
+type SubagentMessageTool struct {
+	store         *SubagentStore
+	workspaceRoot string
+}
+
+func NewSubagentMessageTool(store *SubagentStore, workspaceRoot string) *SubagentMessageTool {
+	return &SubagentMessageTool{store: store, workspaceRoot: workspaceRoot}
+}
+
+func (*SubagentMessageTool) Name() string { return "send_subagent_message" }
+
+func (*SubagentMessageTool) Description() string {
+	return "Send guidance to a sub-agent this session started and that is still running, using the ref from spawn_agents. It reads the guidance at its next tool call; the run keeps going and does not start over. A finished sub-agent cannot take guidance; read its answer with read_subagent_result instead."
+}
+
+func (*SubagentMessageTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"ref":{"type":"string","description":"The sa_... reference from a spawn_agents result."},"text":{"type":"string","description":"What the sub-agent should do differently. Keep it short and specific."}},"required":["ref","text"],"additionalProperties":false}`)
+}
+
+func (*SubagentMessageTool) ReadOnly() bool { return false }
+
+func (t *SubagentMessageTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	var p struct {
+		Ref  string `json:"ref"`
+		Text string `json:"text"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return "", fmt.Errorf("invalid args: %w", err)
+	}
+	p.Ref = strings.TrimSpace(p.Ref)
+	if p.Ref == "" {
+		return "", fmt.Errorf("ref is required")
+	}
+	if t == nil || t.store == nil {
+		return "", fmt.Errorf("sub-agent messaging is not available in this session")
+	}
+	parent := agent.ParentSession(ctx)
+	if parent == "" {
+		return "", fmt.Errorf("sub-agent messaging requires a persisted parent session")
+	}
+	if err := t.store.Steer(p.Ref, parent, t.workspaceRoot, p.Text); err != nil {
+		return "", fmt.Errorf("%s: %w", steerCode(err), err)
+	}
+	return fmt.Sprintf("Guidance delivered to sub-agent %s. It reads it at its next tool call; the run keeps going.", p.Ref), nil
+}
+
+// Steer sends guidance to a child this process is running. Ownership is the
+// same check every reader goes through, and a run that cannot read the text
+// refuses it rather than holding it.
+func (s *SubagentStore) Steer(ref, parentSession, workspaceRoot, text string) error {
+	if s == nil || !sessionstore.ValidSubagentRef(strings.TrimSpace(ref)) {
+		return ErrSubagentNotFound
+	}
+	ref = strings.TrimSpace(ref)
+	meta, err := s.LoadMeta(ref)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrSubagentNotFound
+		}
+		return err
+	}
+	meta.Ref = ref
+	if err := s.checkOwner(ref, meta, parentSession, workspaceRoot); err != nil {
+		return err
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ErrSteerEmpty
+	}
+	s.mu.Lock()
+	live := s.live[ref]
+	var st agent.Steerer
+	if live != nil {
+		st = live.steer
+	}
+	s.mu.Unlock()
+	if live == nil {
+		return ErrSubagentNotRunning
+	}
+	if st == nil {
+		return ErrSubagentSettling
+	}
+	if err := s.admitSteer(ref, text); err != nil {
+		return err
+	}
+	if !st.SteerHostNotice("From the parent session that delegated this task:\n" + text) {
+		return ErrSubagentNotRunning
+	}
+	return nil
+}
+
+func (s *SubagentStore) admitSteer(ref, text string) error {
+	if len(text) > maxSubagentSteerBytes {
+		return fmt.Errorf("%w (%d bytes, limit %d)", ErrSteerTooLarge, len(text), maxSubagentSteerBytes)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if s.steerNow != nil {
+		now = s.steerNow()
+	}
+	recent := s.steerSent[ref][:0:0]
+	for _, at := range s.steerSent[ref] {
+		if now.Sub(at) < time.Minute {
+			recent = append(recent, at)
+		}
+	}
+	if len(recent) >= maxSubagentSteersPerMinute {
+		s.steerSent[ref] = recent
+		return fmt.Errorf("%w (limit %d)", ErrSteerRateLimited, maxSubagentSteersPerMinute)
+	}
+	if s.steerSent == nil {
+		s.steerSent = map[string][]time.Time{}
+	}
+	s.steerSent[ref] = append(recent, now)
+	return nil
+}
+
+func steerCode(err error) string {
+	switch {
+	case errors.Is(err, ErrSubagentNotFound):
+		return "subagent.not_found"
+	case errors.Is(err, ErrSubagentNotOwned):
+		return "subagent.not_owned"
+	case errors.Is(err, ErrSubagentNotRunning):
+		return "subagent.not_running"
+	case errors.Is(err, ErrSubagentSettling):
+		return "subagent.settling"
+	case errors.Is(err, ErrSteerEmpty):
+		return "subagent.steer_empty"
+	case errors.Is(err, ErrSteerTooLarge):
+		return "subagent.steer_too_large"
+	case errors.Is(err, ErrSteerRateLimited):
+		return "subagent.steer_rate_limited"
+	}
+	return "subagent.steer_failed"
+}
