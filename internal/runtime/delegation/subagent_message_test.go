@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"reasonix/internal/base/testenv"
 	"reasonix/internal/contract/event"
 	"reasonix/internal/contract/provider"
 	"reasonix/internal/contract/tool"
@@ -143,6 +145,159 @@ func TestSubagentMessageToolDeliversAndReportsCodes(t *testing.T) {
 	}
 }
 
+func resumeRunner(t *testing.T, store *SubagentStore, root string, prov provider.Provider) *Runner {
+	t.Helper()
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	registry.Add(fakeTool{name: "write_file"})
+	registry.Add(fakeTool{name: "bash"})
+	return &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: prov, Store: store,
+		WorkspaceRoot: root, SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+}
+
+func requestToolSet(req provider.Request) map[string]bool {
+	out := map[string]bool{}
+	for _, schema := range req.Tools {
+		out[schema.Name] = true
+	}
+	return out
+}
+
+func resumeMessageContext(jm *jobs.Manager) context.Context {
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	return agent.WithCallContext(ctx, "call-2", event.Discard, nil, false)
+}
+
+// A narrowing the parent asked for is part of the child's grant: resuming its
+// conversation must not hand it tools the parent excluded.
+func TestResumeRestoresTheOriginalToolScope(t *testing.T) {
+	root := testenv.TempDir(t)
+	store := NewSubagentStore(testenv.TempDir(t))
+	prov := &captureProvider{}
+	runner := resumeRunner(t, store, root, prov)
+	ctx := agent.WithParentSession(context.Background(), "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	out, err := runner.Run(ctx, RunSpec{
+		Title: "narrow", Task: "first", Kind: "task", Name: "narrow",
+		Tools: []string{"read_file"}, ParentMessages: true,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	meta, err := store.LoadMeta(out.Ref)
+	if err != nil {
+		t.Fatalf("LoadMeta: %v", err)
+	}
+	if !slices.Contains(meta.ToolScope, "read_file") || slices.Contains(meta.ToolScope, "write_file") {
+		t.Fatalf("original scope = %v, want the read_file narrowing", meta.ToolScope)
+	}
+
+	jm := jobs.NewManager(event.Discard)
+	defer jm.CloseWithGrace(2 * time.Second)
+	msgTool := NewSubagentMessageTool(runner, store, root)
+	if _, err := msgTool.Execute(resumeMessageContext(jm), json.RawMessage(`{"ref":"`+out.Ref+`","text":"continue"}`)); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	waitForNoUnfinished(t, jm)
+	reqs := prov.snapshot()
+	if len(reqs) < 2 {
+		t.Fatalf("provider requests = %d, want the original and the resumed run", len(reqs))
+	}
+	resumed := requestToolSet(reqs[len(reqs)-1])
+	if !resumed["read_file"] || resumed["write_file"] || resumed["bash"] {
+		t.Fatalf("resumed tools = %v, want the original read_file narrowing", resumed)
+	}
+	meta, err = store.LoadMeta(out.Ref)
+	if err != nil {
+		t.Fatalf("LoadMeta after resume: %v", err)
+	}
+	if slices.Contains(meta.ToolScope, "write_file") || slices.Contains(meta.ToolScope, "bash") {
+		t.Fatalf("stored scope after resume = %v, want it not widened", meta.ToolScope)
+	}
+}
+
+// A read-only child stays read-only when resumed: the posture is a durable part
+// of the run, not a property of the turn that happened to start it.
+func TestResumeRestoresReadOnlyPosture(t *testing.T) {
+	root := testenv.TempDir(t)
+	store := NewSubagentStore(testenv.TempDir(t))
+	prov := &captureProvider{}
+	runner := resumeRunner(t, store, root, prov)
+	ctx := agent.WithParentSession(context.Background(), "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	out, err := runner.Run(ctx, RunSpec{
+		Title: "reader", Task: "first", Kind: "task", Name: "reader",
+		ReadOnly: true, ParentMessages: true,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	meta, err := store.LoadMeta(out.Ref)
+	if err != nil {
+		t.Fatalf("LoadMeta: %v", err)
+	}
+	if !meta.ReadOnly {
+		t.Fatalf("stored run = %+v, want it marked read-only", meta)
+	}
+
+	jm := jobs.NewManager(event.Discard)
+	defer jm.CloseWithGrace(2 * time.Second)
+	msgTool := NewSubagentMessageTool(runner, store, root)
+	if _, err := msgTool.Execute(resumeMessageContext(jm), json.RawMessage(`{"ref":"`+out.Ref+`","text":"continue"}`)); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	waitForNoUnfinished(t, jm)
+	reqs := prov.snapshot()
+	if len(reqs) < 2 {
+		t.Fatalf("provider requests = %d, want the original and the resumed run", len(reqs))
+	}
+	resumed := requestToolSet(reqs[len(reqs)-1])
+	if !resumed["read_file"] || resumed["write_file"] {
+		t.Fatalf("resumed tools = %v, want the read-only ceiling", resumed)
+	}
+	meta, err = store.LoadMeta(out.Ref)
+	if err != nil {
+		t.Fatalf("LoadMeta after resume: %v", err)
+	}
+	if !meta.ReadOnly || slices.Contains(meta.ToolScope, "write_file") {
+		t.Fatalf("resumed record = %+v, want the read-only posture preserved", meta)
+	}
+}
+
+// A resume that loses the per-ref lock is a retryable settling condition, not a
+// failed resume: the model must see the code that says "try shortly".
+func TestResumeSettlingKeepsItsCode(t *testing.T) {
+	root := testenv.TempDir(t)
+	store := NewSubagentStore(testenv.TempDir(t))
+	runner := resumeRunner(t, store, root, oneTextProvider{})
+	ctx := agent.WithParentSession(context.Background(), "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	out, err := runner.Run(ctx, RunSpec{Title: "settle", Task: "first", Kind: "task", Name: "settle", ParentMessages: true})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	release, err := store.lock(out.Ref)
+	if err != nil {
+		t.Fatalf("hold the ref lock: %v", err)
+	}
+	defer release()
+
+	jm := jobs.NewManager(event.Discard)
+	defer jm.CloseWithGrace(2 * time.Second)
+	msgTool := NewSubagentMessageTool(runner, store, root)
+	_, execErr := msgTool.Execute(resumeMessageContext(jm), json.RawMessage(`{"ref":"`+out.Ref+`","text":"again"}`))
+	if !errors.Is(execErr, ErrSubagentSettling) {
+		t.Fatalf("settling resume = %v, want ErrSubagentSettling", execErr)
+	}
+	if !strings.Contains(execErr.Error(), "subagent.settling") {
+		t.Fatalf("settling resume code = %v, want subagent.settling", execErr)
+	}
+}
+
 func TestSubagentMessageResumesAFinishedChildInTheBackground(t *testing.T) {
 	store, spec := viewFixture(t)
 	run := startedRun(t, store, spec, said(provider.RoleUser, "investigate"))
@@ -200,5 +355,19 @@ func TestSubagentMessageResumesAFinishedChildInTheBackground(t *testing.T) {
 	}
 	if !strings.Contains(transcript.String(), "continue from the prior findings") {
 		t.Fatalf("resumed transcript lost the guidance:\n%s", transcript.String())
+	}
+	var guidance provider.Message
+	for _, m := range sess.Snapshot() {
+		if m.Role == provider.RoleUser && strings.Contains(m.Content, "continue from the prior findings") {
+			guidance = m
+			break
+		}
+	}
+	if !guidance.HostAuthored {
+		t.Fatalf("resumed guidance was stored as the user's words: %+v", guidance)
+	}
+	if !strings.Contains(guidance.Content, sessionstore.HostNoticePrefix) ||
+		!strings.Contains(guidance.Content, "From the parent session") {
+		t.Fatalf("resumed guidance lost its parent framing:\n%s", guidance.Content)
 	}
 }

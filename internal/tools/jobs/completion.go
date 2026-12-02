@@ -119,18 +119,22 @@ func (j *Job) completionNotificationEnabled() bool {
 	return j.notifyCompletion
 }
 
-// SetCompletionNotification lets a foreground caller promote a job: from now on
-// its terminal event may open a turn. It reports whether the manager still
-// knows the job.
-func (m *Manager) SetCompletionNotification(parentSession, id string, notify bool) bool {
+// PromoteCompletion lets a foreground caller promote a running job: from now on
+// its terminal event may open a turn. The status check and the flag move under
+// the job's lock, so a job that already finished reports its terminal status
+// instead of being promoted after its completion was acknowledged. The bool
+// reports whether the manager still knows the job.
+func (m *Manager) PromoteCompletion(parentSession, id string) (Status, bool) {
 	j := m.get(parentSession, id)
 	if j == nil {
-		return false
+		return "", false
 	}
 	j.mu.Lock()
-	j.notifyCompletion = notify
-	j.mu.Unlock()
-	return true
+	defer j.mu.Unlock()
+	if j.status == Running {
+		j.notifyCompletion = true
+	}
+	return j.status, true
 }
 
 // publishTerminal publishes ev only when the job may open a turn; otherwise it

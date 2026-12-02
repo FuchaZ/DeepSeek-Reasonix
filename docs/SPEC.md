@@ -676,6 +676,8 @@ returns their job ids, and the parent reads the guidance at its next request. A
 session without background jobs waits in the foreground when the flag is
 omitted, and an explicit background request there is refused.
 
+Finished children return their answers in that same result.
+
 Profile names are resolved at runtime from the Skill store and must never enter
 tool schemas or the parent system prompt;
 `run_skill` and `read_only_skill` take the identifier directly. Custom and
@@ -689,6 +691,8 @@ A child can be sent guidance with `send_subagent_message` by its ref. A running
 child reads it at its next tool call, framed as coming from the parent session
 rather than the user. A finished child is resumed in the background from its
 stored conversation under the same ref.
+
+A resumed run keeps the child's original tool scope and read-only posture.
 
 The relay tool is provider-visible when delegation is enabled; the other
 delegation tools stay behind `use_capability`.

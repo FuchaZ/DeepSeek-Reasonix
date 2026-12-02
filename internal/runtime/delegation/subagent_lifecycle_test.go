@@ -504,6 +504,153 @@ func TestSpawnForegroundCollectsItsOwnResultWithoutACompletionTurn(t *testing.T)
 	}
 }
 
+// finishOrHoldProvider answers the fast child at once and holds the slow one
+// until release, so a foreground batch can be steered with one child terminal.
+type finishOrHoldProvider struct {
+	fastDone chan struct{}
+	release  chan struct{}
+	once     sync.Once
+}
+
+func (*finishOrHoldProvider) Name() string { return "finish-or-hold" }
+
+func (p *finishOrHoldProvider) Stream(ctx context.Context, req provider.Request) (<-chan provider.Chunk, error) {
+	ch := make(chan provider.Chunk, 2)
+	if strings.Contains(lastUserContent(req.Messages), "hold") {
+		select {
+		case <-p.release:
+		case <-ctx.Done():
+		}
+		ch <- provider.Chunk{Type: provider.ChunkText, Text: "slow-answer"}
+	} else {
+		p.once.Do(func() { close(p.fastDone) })
+		ch <- provider.Chunk{Type: provider.ChunkText, Text: "fast-answer"}
+	}
+	ch <- provider.Chunk{Type: provider.ChunkDone}
+	close(ch)
+	return ch, nil
+}
+
+func lastUserContent(msgs []provider.Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == provider.RoleUser {
+			return msgs[i].Content
+		}
+	}
+	return ""
+}
+
+// A child that finished before the steer must keep its answer in the promoted
+// result: its completion notification was suppressed, so no later turn can
+// arrive to carry it.
+func TestSpawnForegroundPromoteKeepsFinishedChildrensAnswers(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	observed := make(chan jobs.CompletionEvent, 2)
+	jm.SetCompletionObserver(recordingCompletionObserver{events: observed})
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	prov := &finishOrHoldProvider{fastDone: make(chan struct{}), release: make(chan struct{})}
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: prov,
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	signal := make(chan struct{})
+	ctx = tool.WithSteerSignal(ctx, signal)
+
+	done := make(chan string, 1)
+	go func() {
+		raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"fast","task":"finish quickly"},{"title":"slow","task":"hold until released"}],"run_in_background":false}`))
+		if err != nil {
+			done <- "ERR: " + err.Error()
+			return
+		}
+		done <- raw
+	}()
+
+	select {
+	case <-prov.fastDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fast child never answered")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		views := jm.RunningForSession("parent-session")
+		if len(views) == 1 && views[0].Label == "slow" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("running jobs = %+v, want only the slow child", views)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(signal)
+
+	var raw string
+	select {
+	case raw = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the foreground spawn did not yield to the steer")
+	}
+	if strings.HasPrefix(raw, "ERR:") {
+		t.Fatal(raw)
+	}
+	var got struct {
+		Background bool `json:"background"`
+		Agents     []struct {
+			Title  string `json:"title"`
+			Ref    string `json:"ref"`
+			Job    string `json:"job"`
+			Status string `json:"status"`
+			Head   string `json:"head"`
+		} `json:"agents"`
+	}
+	body := raw
+	if i := strings.Index(raw, "\n\n"); i >= 0 {
+		body = raw[:i]
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("promoted answer is not the expected JSON: %v\n%s", err, raw)
+	}
+	var fastJob, slowJob string
+	for _, a := range got.Agents {
+		switch a.Title {
+		case "fast":
+			fastJob = a.Job
+			if a.Status != string(jobs.Done) || !strings.Contains(a.Head, "fast-answer") {
+				t.Fatalf("finished child = %+v, want done with its answer", a)
+			}
+		case "slow":
+			slowJob = a.Job
+			if a.Status != string(jobs.Running) || a.Head != "" {
+				t.Fatalf("running child = %+v, want running without an answer", a)
+			}
+		}
+	}
+	if !got.Background || fastJob == "" || slowJob == "" {
+		t.Fatalf("promoted answer = %+v, want both children with job ids", got)
+	}
+
+	close(prov.release)
+	select {
+	case ev := <-observed:
+		if ev.JobID != slowJob {
+			t.Fatalf("completion = %+v, want the slow job %s", ev, slowJob)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the promoted slow child did not notify its completion")
+	}
+	select {
+	case ev := <-observed:
+		t.Fatalf("a finished promoted child opened a completion turn: %+v", ev)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
 // A background child outlives the turn that started it, but its progress still
 // belongs to the session's stream: the desktop panel reads phases, and the job
 // log alone leaves a live batch reading as finished.

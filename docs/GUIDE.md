@@ -2305,7 +2305,8 @@ turn.
 Set `run_in_background=false` to hold the turn until every task finishes. If a
 mid-turn message arrives first, the unfinished children are left running in the
 background, the call returns their job ids, and the message is read at the next
-model request. A session without background jobs waits in the foreground when
+model request. A child that had already finished returns its answer in that
+same result. A session without background jobs waits in the foreground when
 the flag is omitted, and an explicit background request there is refused. Read a
 result while it runs, or after, with `read_subagent_result`.
 
@@ -2363,7 +2364,8 @@ The relay tool is on the provider-visible surface when delegation is enabled;
 The guidance is labelled as coming from the parent session, not from you.
 
 A finished child is resumed in the background from its stored conversation
-under the same ref; its new result arrives as a later turn.
+under the same ref, keeping its original tool scope and read-only posture; its
+new result arrives as a later turn.
 `read_subagent_result` reads the latest answer.
 Mid-turn guidance you type reaches the **parent** turn at its next tool
 boundary, and a `wait` returns early when guidance is waiting so the parent is

@@ -68,6 +68,8 @@ type RunSpec struct {
 	// ResumeRef names a finished child whose stored conversation this run
 	// continues under the same ref.
 	ResumeRef string
+	// HostGuidance marks the resume prompt as host-authored guidance.
+	HostGuidance bool
 }
 
 type RunOutput struct {
@@ -331,6 +333,7 @@ func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, err
 		return nil, fmt.Errorf("sub-agent model: %w", err)
 	}
 	readOnly := spec.ReadOnly || agent.PlanModeFromContext(ctx)
+	spec.ReadOnly = readOnly
 	var subReg *tool.Registry
 	if readOnly {
 		names := spec.Tools
@@ -364,6 +367,9 @@ func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, err
 	opts := r.RunOptions(ctx, r.steps(spec.MaxSteps), price, window, childDepth)
 	if r.Identity != nil {
 		opts.ModelRef, _ = r.Identity(modelRef, effortRef)
+	}
+	if spec.HostGuidance {
+		opts.HostAuthoredPrompt = true
 	}
 	// A sub-agent runs at the model's automatic depth: it does not take the
 	// parent turn's request-scoped effort, which is the parent's own choice.
@@ -433,7 +439,14 @@ func (r *Runner) run(ctx context.Context, prep *runPrepare, out io.Writer) (RunO
 			r.Store.attachSteerer(prep.run.Ref, st)
 		}
 	}
-	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+prep.spec.Task, opts, newChildSink(parent, tracker))
+	task := prep.spec.Task
+	if prep.spec.HostGuidance {
+		task = sessionstore.MidTurnSteerSource(parentGuidancePrefix+"\n"+task, sessionstore.SteerByHost)
+		if strings.TrimSpace(opts.ClassifierTaskText) == "" {
+			opts.ClassifierTaskText = prep.spec.Task
+		}
+	}
+	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+task, opts, newChildSink(parent, tracker))
 	tracker.finish(ctx.Err() != nil, err)
 	if err != nil {
 		return RunOutput{Ref: prep.run.Ref}, joinErr(err, r.Store.saveCancelledOrFailed(prep.run, ctx))
@@ -471,6 +484,7 @@ func (r *Runner) prepare(ctx context.Context, spec RunSpec, system string, subRe
 		ToolContext:      childToolIdentityContext(ctx),
 		Model:            model,
 		Effort:           effort,
+		ReadOnly:         spec.ReadOnly,
 		ResumedFrom:      spec.ResumeRef,
 	}
 	if spec.ResumeRef != "" {

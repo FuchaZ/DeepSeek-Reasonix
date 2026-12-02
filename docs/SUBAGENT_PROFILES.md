@@ -78,7 +78,8 @@ run_skill(name="doc-rewriter", arguments="rewrite docs/01.md")
   Without jobs, the call waits in the foreground when the flag is omitted.
 - A child can be guided by its `ref` with `send_subagent_message`; a running
   child reads it at its next tool call, and a finished child is resumed in the
-  background from its stored conversation.
+  background from its stored conversation, keeping its original tool scope and
+  read-only posture.
 - Session defaults: `agent.max_subagent_concurrency` and
   `agent.max_parallel_writers` are 0 (no limit) unless you set them.
 

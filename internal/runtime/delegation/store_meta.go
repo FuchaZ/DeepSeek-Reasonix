@@ -43,6 +43,7 @@ func metaFromSpec(ref string, status sessionstore.SubagentStatus, created, updat
 		ToolSchemaHash:   capsule.ToolSchemaHash,
 		Model:            capsule.Model,
 		Effort:           capsule.Effort,
+		ReadOnly:         spec.ReadOnly,
 		Capsule:          capsule,
 		CapsuleHash:      capsule.Hash(),
 	}

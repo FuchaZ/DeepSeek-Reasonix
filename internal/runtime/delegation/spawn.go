@@ -94,13 +94,20 @@ type spawnTask struct {
 	Tools []string `json:"tools"`
 }
 
-// backgroundResult is one child a background call started: the durable
-// reference an answer is read back through, and the job that carries it.
+// backgroundResult is one child a background call started, or one a promoted
+// foreground call reports: the ref an answer is read back through, the job that
+// carries it, and for a promoted child that already finished, its answer.
 type backgroundResult struct {
-	Title string `json:"title"`
-	Ref   string `json:"ref,omitempty"`
-	Job   string `json:"job,omitempty"`
-	Error string `json:"error,omitempty"`
+	Title  string      `json:"title"`
+	Ref    string      `json:"ref,omitempty"`
+	Job    string      `json:"job,omitempty"`
+	Status jobs.Status `json:"status,omitempty"`
+	Chars  int         `json:"chars,omitempty"`
+	Head   string      `json:"head,omitempty"`
+	More   bool        `json:"more,omitempty"`
+	Read   []string    `json:"read,omitempty"`
+	Wrote  []string    `json:"wrote,omitempty"`
+	Error  string      `json:"error,omitempty"`
 }
 
 type spawnResult struct {
@@ -166,7 +173,7 @@ func (s *Spawner) background(ctx context.Context, tasks []spawnTask) (string, er
 			out[i] = backgroundResult{Title: child.title, Error: child.err.Error()}
 			continue
 		}
-		out[i] = backgroundResult{Title: child.title, Ref: child.handle.Ref, Job: child.job.ID}
+		out[i] = backgroundResult{Title: child.title, Ref: child.handle.Ref, Job: child.job.ID, Status: jobs.Running}
 	}
 	b, err := json.Marshal(map[string]any{"background": true, "agents": out})
 	if err != nil {
@@ -258,7 +265,7 @@ func (s *Spawner) foregroundJobs(ctx context.Context, tasks []spawnTask) (string
 		}
 	}
 	signal, _ := tool.SteerSignalFrom(ctx)
-	results, _, steered := jm.WaitForSessionSignal(ctx, session, ids, jobs.WaitOptions{}, signal)
+	results, outcome, steered := jm.WaitForSessionSignal(ctx, session, ids, jobs.WaitOptions{}, signal)
 	if ctx.Err() != nil {
 		for _, child := range children {
 			if child.job != nil {
@@ -267,8 +274,8 @@ func (s *Spawner) foregroundJobs(ctx context.Context, tasks []spawnTask) (string
 		}
 		return "", ctx.Err()
 	}
-	if steered {
-		return s.promote(ctx, jm, session, children, results)
+	if steered && outcome == jobs.WaitCancelled {
+		return s.promote(jm, session, children, results, head)
 	}
 	out := make([]spawnResult, len(tasks))
 	for i, child := range children {
@@ -308,15 +315,13 @@ func (s *Spawner) foregroundResult(child startedChild, results []jobs.Result, he
 	return res
 }
 
-// promote leaves the foreground call without stopping its children. The result
-// is the background shape, and each still-running job starts notifying its
-// completion so the parent can collect it in a later turn.
-func (s *Spawner) promote(_ context.Context, jm *jobs.Manager, session string, children []startedChild, results []jobs.Result) (string, error) {
-	running := map[string]bool{}
+// promote leaves the foreground call without stopping its children. Finished
+// children carry their answer in the background shape; each still-running job
+// starts notifying its completion so the parent can collect it in a later turn.
+func (s *Spawner) promote(jm *jobs.Manager, session string, children []startedChild, results []jobs.Result, head int) (string, error) {
+	status := make(map[string]jobs.Status, len(results))
 	for _, result := range results {
-		if result.Status == jobs.Running {
-			running[result.ID] = true
-		}
+		status[result.ID] = result.Status
 	}
 	out := make([]backgroundResult, len(children))
 	for i, child := range children {
@@ -324,16 +329,25 @@ func (s *Spawner) promote(_ context.Context, jm *jobs.Manager, session string, c
 			out[i] = backgroundResult{Title: child.title, Error: child.err.Error()}
 			continue
 		}
-		if running[child.job.ID] {
-			jm.SetCompletionNotification(session, child.job.ID, true)
+		st, known := jm.PromoteCompletion(session, child.job.ID)
+		if !known {
+			st = status[child.job.ID]
 		}
-		out[i] = backgroundResult{Title: child.title, Ref: child.handle.Ref, Job: child.job.ID}
+		if st != "" && st != jobs.Running {
+			res := s.foregroundResult(child, results, head)
+			out[i] = backgroundResult{
+				Title: res.Title, Ref: res.Ref, Job: res.Job, Status: st,
+				Chars: res.Chars, Head: res.Head, More: res.More, Read: res.Read, Wrote: res.Wrote, Error: res.Error,
+			}
+			continue
+		}
+		out[i] = backgroundResult{Title: child.title, Ref: child.handle.Ref, Job: child.job.ID, Status: jobs.Running}
 	}
 	b, err := json.Marshal(map[string]any{"background": true, "agents": out})
 	if err != nil {
 		return "", err
 	}
-	msg := "\n\nThe user sent mid-turn guidance while this foreground call was waiting, so the unfinished sub-agents were left running in the background. Read the guidance at your next model request. Each result arrives as a new turn when it finishes; if you need one sooner, wait for its job, or read it with " + spawnReadToolRef + " using its ref. The job id in each entry can be stopped with kill_shell."
+	msg := "\n\nMid-turn guidance arrived while this foreground call was waiting, so the unfinished sub-agents were left running in the background. Read the guidance at your next model request. A finished child is listed with its answer here; a still-running one reports its result as a new turn when it finishes, and you can also wait for its job or read it with " + spawnReadToolRef + " using its ref. The job id in each entry can be stopped with kill_shell."
 	return string(b) + msg, nil
 }
 

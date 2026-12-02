@@ -26,6 +26,8 @@ var (
 const (
 	maxSubagentSteerBytes      = 16 * 1024
 	maxSubagentSteersPerMinute = 30
+	// parentGuidancePrefix labels guidance as coming from the delegating session.
+	parentGuidancePrefix = "From the parent session that delegated this task:"
 )
 
 // SubagentMessageTool sends the parent's guidance to a child run. A running
@@ -110,10 +112,11 @@ func (t *SubagentMessageTool) resume(ctx context.Context, ref, text string) (str
 	handle, err := t.runner.Start(ctx, RunSpec{
 		Title: meta.Name, Task: text, Kind: meta.Kind, Name: meta.Name,
 		Model: meta.Model, Effort: meta.Effort, ResumeRef: ref,
+		Tools: meta.ToolScope, ReadOnly: meta.ReadOnly, HostGuidance: true,
 		ParentMessages: meta.Kind == "task",
 	})
 	if err != nil {
-		return "", fmt.Errorf("subagent.resume_failed: %w", err)
+		return "", fmt.Errorf("%s: %w", resumeCode(err), err)
 	}
 	job := startJobForHandle(jm, jobs.SessionFromContext(ctx), meta.Name, handle, true)
 	return fmt.Sprintf("Resumed sub-agent %s in the background as job %s; it starts from its stored conversation, and its result arrives as a new turn. Wait for the job or read_subagent_result with the same ref when it finishes.", ref, job.ID), nil
@@ -125,6 +128,20 @@ func resumableStatus(status sessionstore.SubagentStatus) bool {
 		return true
 	}
 	return false
+}
+
+// resumeCode keeps a resume failure's identity: a lost per-ref lock is a
+// settling condition the caller can retry, not a failed resume.
+func resumeCode(err error) string {
+	switch {
+	case errors.Is(err, ErrSubagentSettling):
+		return "subagent.settling"
+	case errors.Is(err, ErrSubagentNotFound):
+		return "subagent.not_found"
+	case errors.Is(err, ErrSubagentNotOwned):
+		return "subagent.not_owned"
+	}
+	return "subagent.resume_failed"
 }
 
 // Steer sends guidance to a child this process is running. Ownership is the
@@ -166,7 +183,7 @@ func (s *SubagentStore) Steer(ref, parentSession, workspaceRoot, text string) er
 	if err := s.admitSteer(ref, text); err != nil {
 		return err
 	}
-	if !st.SteerHostNotice("From the parent session that delegated this task:\n" + text) {
+	if !st.SteerHostNotice(parentGuidancePrefix + "\n" + text) {
 		return ErrSubagentNotRunning
 	}
 	return nil

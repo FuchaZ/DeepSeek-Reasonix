@@ -31,7 +31,9 @@ type SubagentSpec struct {
 	ParentSession    string
 	ParentToolCallID string
 	// ParentTurn is the in-flight marker id of the turn that spawned the run.
-	ParentTurn   string
+	ParentTurn string
+	// ReadOnly is the child's strict read-only ceiling.
+	ReadOnly     bool
 	SystemPrompt string
 	// ExecutionID is the execution this run belongs to, allocated before the
 	// work was opened. A store ref cannot stand in for it: work the scheduler
