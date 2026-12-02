@@ -14,6 +14,7 @@ import (
 	"reasonix/internal/contract/provider"
 	"reasonix/internal/contract/tool"
 	"reasonix/internal/runtime/agent"
+	"reasonix/internal/safety/evidence"
 	"reasonix/internal/state/sessionstore"
 	"reasonix/internal/tools/jobs"
 )
@@ -142,6 +143,19 @@ func TestSubagentMessageToolDeliversAndReportsCodes(t *testing.T) {
 	_, err = tool.Execute(ctx, json.RawMessage(`{"ref":"sa_0000000000000000","text":"x"}`))
 	if err == nil || !strings.Contains(err.Error(), "subagent.not_found") {
 		t.Fatalf("unknown ref = %v, want the not_found code", err)
+	}
+}
+
+// The relay is a control action: it must not count as a workspace mutation,
+// and steering a child must stay available while planning.
+func TestSubagentMessageToolIsMetaAndPlanSafe(t *testing.T) {
+	m := &SubagentMessageTool{}
+	classifier, ok := any(m).(tool.PlanModeClassifier)
+	if !ok || !classifier.PlanModeSafe() {
+		t.Fatal("send_subagent_message must be plan-mode safe")
+	}
+	if evidence.ToolCallMutates("send_subagent_message", json.RawMessage(`{}`), false) {
+		t.Fatal("send_subagent_message must not count as a workspace mutation")
 	}
 }
 

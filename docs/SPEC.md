@@ -672,9 +672,10 @@ result opens a later turn.
 
 `run_in_background=false` holds the turn until every task finishes. If guidance
 arrives first, the unfinished children keep running as background jobs, the call
-returns their job ids, and the parent reads the guidance at its next request. A
-session without background jobs waits in the foreground when the flag is
-omitted, and an explicit background request there is refused.
+returns their job ids, and the parent reads the guidance at its next request.
+
+A session without background jobs or a persisted parent session waits in the
+foreground when the flag is omitted; an explicit background request is refused.
 
 Finished children return their answers in that same result.
 

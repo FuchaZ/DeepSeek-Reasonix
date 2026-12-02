@@ -16,6 +16,7 @@ import (
 	"reasonix/internal/contract/tool"
 	"reasonix/internal/runtime/agent"
 	"reasonix/internal/runtime/writeclaim"
+	"reasonix/internal/safety/evidence"
 	"reasonix/internal/state/sessionstore"
 	"reasonix/internal/tools/jobs"
 )
@@ -1152,4 +1153,130 @@ func TestBackgroundJobCancellationEndsTheChild(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("the job was still waiting on its child long after it was stopped")
+}
+
+// Background is the default only where a persisted parent session can carry
+// the child; without one the omitted flag keeps the foreground path.
+func TestSpawnDefaultsToForegroundWithoutAPersistedParentSession(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: oneTextProvider{},
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := jobs.WithManager(context.Background(), jm)
+	ctx = jobs.WithSession(ctx, "ephemeral")
+	raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"t","task":"do it"}]}`))
+	if err != nil {
+		t.Fatalf("foreground default: %v", err)
+	}
+	var got struct {
+		Background bool          `json:"background"`
+		Agents     []spawnResult `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("answer is not the expected JSON: %v\n%s", err, raw)
+	}
+	if got.Background || len(got.Agents) != 1 || got.Agents[0].Head != "done" {
+		t.Fatalf("answer = %+v, want the foreground child's answer", got)
+	}
+}
+
+// An explicit background request needs both a manager and a persisted parent;
+// without either it is refused instead of returning a batch that cannot run.
+func TestSpawnRefusesExplicitBackgroundWithoutAPersistedParentSession(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	defer jm.CloseWithGrace(2 * time.Second)
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: oneTextProvider{},
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := jobs.WithManager(context.Background(), jm)
+	_, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"t","task":"do it"}],"run_in_background":true}`))
+	if err == nil || !strings.Contains(err.Error(), "run_in_background is not available") {
+		t.Fatalf("explicit background without a parent session = %v, want a refusal", err)
+	}
+}
+
+// An empty started-id list means nothing opened, not "every job in the
+// session": a failed batch must not wait on unrelated background work.
+func TestSpawnForegroundDoesNotWaitOnUnrelatedJobsWhenEveryChildFailsToOpen(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	jm.StartForSession("parent-session", "bash", "blocker", func(ctx context.Context, _ io.Writer) (string, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return "", nil
+	})
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: oneTextProvider{},
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	done := make(chan string, 1)
+	go func() {
+		raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"bad","task":"do it","tools":["grep"]}],"run_in_background":false}`))
+		if err != nil {
+			done <- "ERR: " + err.Error()
+			return
+		}
+		done <- raw
+	}()
+	select {
+	case raw := <-done:
+		if strings.HasPrefix(raw, "ERR:") {
+			t.Fatal(raw)
+		}
+		var got struct {
+			Agents []spawnResult `json:"agents"`
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("answer is not the expected JSON: %v\n%s", err, raw)
+		}
+		if len(got.Agents) != 1 || !strings.Contains(got.Agents[0].Error, "read_file") {
+			t.Fatalf("answer = %+v, want the tool-narrowing error", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the foreground spawn waited on an unrelated job")
+	}
+}
+
+// A foreground spawn collects the children itself, so their receipts must
+// enter the calling turn's ledger just as a background job's do.
+func TestSpawnForegroundMergesChildEvidenceIntoTheCallingTurn(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	registry.Add(fakeTool{name: "write_file"})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: &toolCallThenTextProvider{},
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ledger := evidence.NewLedger()
+	ctx := evidence.WithLedger(agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session"), ledger)
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	if _, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"writer","task":"write a file"}],"run_in_background":false}`)); err != nil {
+		t.Fatalf("foreground spawn: %v", err)
+	}
+	if _, ok := ledger.LatestSuccessfulMutationIndex(); !ok {
+		t.Fatal("the foreground child's write did not reach the calling turn's ledger")
+	}
 }

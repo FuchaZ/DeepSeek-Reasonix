@@ -55,6 +55,10 @@ func (*SubagentMessageTool) Schema() json.RawMessage {
 
 func (*SubagentMessageTool) ReadOnly() bool { return false }
 
+// PlanModeSafe reports true: the relay only steers a child, and a resume under
+// planning builds a read-only child.
+func (*SubagentMessageTool) PlanModeSafe() bool { return true }
+
 func (t *SubagentMessageTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var p struct {
 		Ref  string `json:"ref"`

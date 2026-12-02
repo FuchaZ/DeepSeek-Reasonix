@@ -2306,9 +2306,11 @@ Set `run_in_background=false` to hold the turn until every task finishes. If a
 mid-turn message arrives first, the unfinished children are left running in the
 background, the call returns their job ids, and the message is read at the next
 model request. A child that had already finished returns its answer in that
-same result. A session without background jobs waits in the foreground when
-the flag is omitted, and an explicit background request there is refused. Read a
-result while it runs, or after, with `read_subagent_result`.
+same result.
+
+A session without background jobs or a persisted parent session waits in the
+foreground when the flag is omitted; an explicit background request is refused.
+Read a result while it runs, or after, with `read_subagent_result`.
 
 `read_only_skill` runs an existing skill in an isolated read-only child: only
 read-only research tools plus safe foreground bash, returning only the final

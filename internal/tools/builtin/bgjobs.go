@@ -11,7 +11,6 @@ import (
 
 	"reasonix/internal/contract/planmode"
 	"reasonix/internal/contract/tool"
-	"reasonix/internal/safety/evidence"
 	"reasonix/internal/tools/jobs"
 )
 
@@ -388,29 +387,5 @@ func collectBackgroundEvidence(ctx context.Context, jm *jobs.Manager, jobID stri
 	if planmode.Active(ctx) {
 		return
 	}
-	ledger, ok := evidence.FromContext(ctx)
-	if !ok || ledger == nil || jm == nil {
-		return
-	}
-	session := jobs.SessionFromContext(ctx)
-	// A non-Running status from bash_output/wait does not guarantee the job's
-	// run goroutine has actually flushed PublishEvidence and closed done: kill_shell
-	// flips status to Killed synchronously, well before its cancelled goroutine
-	// unwinds. Check readiness before noting the lease — noting it on an empty,
-	// not-yet-ready read would dedupe away every later retry in this turn (the
-	// lease is idempotent per turn) while the job later publishes real mutation
-	// evidence nobody ever merges or reviews.
-	summary, ready := jm.TryLeaseEvidenceForSession(session, jobID)
-	if !ready {
-		return
-	}
-	// Note the lease before merging so a second wait/bash_output in the same
-	// turn does not double-count. The merge is provisional: the lease does not
-	// consume, so if this turn fails the agent never commits and the next turn
-	// re-collects. The agent commits leased jobs only after the turn passes its
-	// delivery gates.
-	if !ledger.NoteBackgroundLease(session, jobID) {
-		return
-	}
-	ledger.MergeChild(summary)
+	jm.MergeEvidenceForSession(ctx, jobID)
 }

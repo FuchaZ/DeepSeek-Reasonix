@@ -75,7 +75,8 @@ run_skill(name="doc-rewriter", arguments="rewrite docs/01.md")
   later turn.
 - Set `run_in_background=false` to hold the turn; if guidance arrives first, the
   unfinished children move to the background and the call returns their job ids.
-  Without jobs, the call waits in the foreground when the flag is omitted.
+  Without a job manager or a persisted parent session, the call waits in the
+  foreground when the flag is omitted.
 - A child can be guided by its `ref` with `send_subagent_message`; a running
   child reads it at its next tool call, and a finished child is resumed in the
   background from its stored conversation, keeping its original tool scope and
