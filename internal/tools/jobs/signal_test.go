@@ -64,7 +64,7 @@ func TestWaitForSessionSignalDoesNotClaimASteerWhenTheWaitFinished(t *testing.T)
 	}
 	signal := make(chan struct{})
 	close(signal)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		results, outcome, steered := m.WaitForSessionSignal(context.Background(), "s", []string{j.ID}, WaitOptions{}, signal)
 		if steered {
 			t.Fatalf("iteration %d: a finished wait reported a steer", i)

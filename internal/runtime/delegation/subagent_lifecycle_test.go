@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -668,7 +669,7 @@ func (p *finishOrHoldProvider) Stream(ctx context.Context, req provider.Request)
 }
 
 func lastUserContent(msgs []provider.Message) string {
-	for i := len(msgs) - 1; i >= 0; i-- {
+	for i := range slices.Backward(msgs) {
 		if msgs[i].Role == provider.RoleUser {
 			return msgs[i].Content
 		}
