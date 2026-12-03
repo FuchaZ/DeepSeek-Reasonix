@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"reasonix/internal/contract/event"
+	"reasonix/internal/contract/planmode"
 	"reasonix/internal/contract/tool"
 	"reasonix/internal/runtime/agent"
 	"reasonix/internal/tools/jobs"
@@ -42,7 +43,7 @@ func NewSpawner(runner *Runner) *Spawner { return &Spawner{runner: runner} }
 func (*Spawner) Name() string { return SpawnToolName }
 
 func (*Spawner) Description() string {
-	return "Run independent tasks in parallel, each in its own fresh session that does not see this conversation. A sub-agent has four tools: read_file, write_file, bash and message_parent. In plan mode it can only read. Give each task a short title and a self-contained task. Every sub-agent's full answer is archived; you get back its title, a reference, and the opening of its answer. When an answer is cut off, read the rest with " + spawnReadToolRef + " using the reference. Each result also lists the files the sub-agent read and wrote, so you can open the exact ones yourself. Do not delegate reading a file you are about to edit: read it yourself. Use sub-agents for broad searches, for questions that need only a conclusion, and for independent work that can run in parallel. Sub-agents cannot start sub-agents.\n\nIn a session with background jobs this call runs the sub-agents in the background: it returns at once with a job id per child, they keep running across turns, and each result arrives as a new turn. Set run_in_background=false to hold this turn until every task finishes; mid-turn guidance from the user cannot be read until it returns, so reserve that for short work. If guidance does arrive while a foreground call is waiting, the unfinished sub-agents are left running in the background and the call returns their job ids; read the guidance at your next model request. In a session without background jobs the call waits in the foreground, and asking for background there is refused. Collect a background result with " + spawnWaitToolRef + " or " + spawnReadToolRef + " when you need it sooner. While a child runs, send it more guidance with send_subagent_message and its ref; it reads that at its next tool call. The job id in each result can be stopped with kill_shell."
+	return "Run independent tasks in parallel, each in its own fresh session that does not see this conversation. A sub-agent has four tools: read_file, write_file, bash and message_parent. In plan mode it can only read. Give each task a short title and a self-contained task. Every sub-agent's full answer is archived; you get back its title, a reference, and the opening of its answer. When an answer is cut off, read the rest with " + spawnReadToolRef + " using the reference. Each result also lists the files the sub-agent read and wrote, so you can open the exact ones yourself. Do not delegate reading a file you are about to edit: read it yourself. Use sub-agents for broad searches, for questions that need only a conclusion, and for independent work that can run in parallel. Sub-agents cannot start sub-agents.\n\nIn a session with background jobs this call runs the sub-agents in the background: it returns at once with a job id per child, they keep running across turns, and each result arrives as a new turn. Set run_in_background=false to hold this turn until every task finishes; mid-turn guidance from the user cannot be read until it returns, so reserve that for short work. If the user's guidance does arrive while a foreground call is waiting, the unfinished sub-agents are left running in the background and the call returns their job ids; read the guidance at your next model request. In a session that cannot carry background work — no job manager or no persisted parent session — the call waits in the foreground, and an explicit background request is refused. Collect a background result with " + spawnWaitToolRef + " or " + spawnReadToolRef + " when you need it sooner. While a child runs, send it more guidance with send_subagent_message and its ref; it reads that at its next tool call. The job id in each result can be stopped with kill_shell."
 }
 
 func (*Spawner) Schema() json.RawMessage {
@@ -65,7 +66,7 @@ func (*Spawner) Schema() json.RawMessage {
       "additionalProperties":false
     }
   },
-  "run_in_background":{"type":"boolean","description":"Defaults to true in a session with background jobs: return at once with a job id per child, and their results arrive as new turns. Set false to hold this turn until every task finishes; mid-turn guidance cannot be read until it returns, so use that only for short work. If guidance arrives during a foreground wait, the unfinished children keep running in the background and the call returns their job ids. In a session without background jobs the call waits in the foreground; true there is refused."}
+  "run_in_background":{"type":"boolean","description":"Defaults to true in a session with background jobs: return at once with a job id per child, and their results arrive as new turns. Set false to hold this turn until every task finishes; mid-turn guidance cannot be read until it returns, so use that only for short work. If the user's guidance arrives during a foreground wait, the unfinished children keep running in the background and the call returns their job ids. In a session that cannot carry background work (no job manager or no persisted parent session) the call waits in the foreground; true there is refused."}
 },
 "required":["tasks"],
 "additionalProperties":false
@@ -94,13 +95,20 @@ type spawnTask struct {
 	Tools []string `json:"tools"`
 }
 
-// backgroundResult is one child a background call started: the durable
-// reference an answer is read back through, and the job that carries it.
+// backgroundResult is one child a background call started, or one a promoted
+// foreground call reports: the ref an answer is read back through, the job that
+// carries it, and for a promoted child that already finished, its answer.
 type backgroundResult struct {
-	Title string `json:"title"`
-	Ref   string `json:"ref,omitempty"`
-	Job   string `json:"job,omitempty"`
-	Error string `json:"error,omitempty"`
+	Title  string      `json:"title"`
+	Ref    string      `json:"ref,omitempty"`
+	Job    string      `json:"job,omitempty"`
+	Status jobs.Status `json:"status,omitempty"`
+	Chars  int         `json:"chars,omitempty"`
+	Head   string      `json:"head,omitempty"`
+	More   bool        `json:"more,omitempty"`
+	Read   []string    `json:"read,omitempty"`
+	Wrote  []string    `json:"wrote,omitempty"`
+	Error  string      `json:"error,omitempty"`
 }
 
 type spawnResult struct {
@@ -137,13 +145,20 @@ func (s *Spawner) Execute(ctx context.Context, args json.RawMessage) (string, er
 			return "", fmt.Errorf("task %d has no task text", i+1)
 		}
 	}
-	// Background is the default where the session can carry it. Without a job
-	// manager, an omitted flag means this session has no background path, so
-	// the call waits instead of refusing; only an explicit request is refused.
-	if p.RunInBackground == nil || *p.RunInBackground {
-		if _, ok := jobs.FromContext(ctx); ok || p.RunInBackground != nil {
+	// Background is the default only where the session can carry it: a job
+	// manager and a persisted parent session. Without both, an omitted flag
+	// takes the foreground path; an explicit request is refused.
+	_, hasJobs := jobs.FromContext(ctx)
+	hasParent := strings.TrimSpace(agent.ParentSession(ctx)) != ""
+	if p.RunInBackground == nil {
+		if hasJobs && hasParent {
 			return s.background(ctx, p.Tasks)
 		}
+	} else if *p.RunInBackground {
+		if !hasJobs || !hasParent {
+			return "", fmt.Errorf("run_in_background is not available in this session (needs a background job manager and a persisted parent session); call %s without it to wait for the results", spawnToolRef)
+		}
+		return s.background(ctx, p.Tasks)
 	}
 	return s.foreground(ctx, p.Tasks)
 }
@@ -166,7 +181,7 @@ func (s *Spawner) background(ctx context.Context, tasks []spawnTask) (string, er
 			out[i] = backgroundResult{Title: child.title, Error: child.err.Error()}
 			continue
 		}
-		out[i] = backgroundResult{Title: child.title, Ref: child.handle.Ref, Job: child.job.ID}
+		out[i] = backgroundResult{Title: child.title, Ref: child.handle.Ref, Job: child.job.ID, Status: jobs.Running}
 	}
 	b, err := json.Marshal(map[string]any{"background": true, "agents": out})
 	if err != nil {
@@ -220,9 +235,9 @@ func startJobForHandle(jm *jobs.Manager, session, title string, h *RunHandle, no
 	}, opts...)
 }
 
-// foreground waits for every child unless guidance arrives. With no job
-// manager it keeps the old blocking path; a promoted wait needs jobs to leave
-// its children running under.
+// foreground waits for every child unless the user steers. Without a job
+// manager it blocks for each child in turn; promotion needs jobs to leave
+// unfinished children running under.
 func (s *Spawner) foreground(ctx context.Context, tasks []spawnTask) (string, error) {
 	if _, ok := jobs.FromContext(ctx); !ok || strings.TrimSpace(agent.ParentSession(ctx)) == "" {
 		return s.foregroundBlocking(ctx, tasks)
@@ -257,8 +272,11 @@ func (s *Spawner) foregroundJobs(ctx context.Context, tasks []spawnTask) (string
 			ids = append(ids, children[i].job.ID)
 		}
 	}
-	signal, _ := tool.SteerSignalFrom(ctx)
-	results, _, steered := jm.WaitForSessionSignal(ctx, session, ids, jobs.WaitOptions{}, signal)
+	if len(ids) == 0 {
+		return s.failedForeground(children, head)
+	}
+	signal, _ := tool.UserSteerSignalFrom(ctx)
+	results, outcome, steered := jm.WaitForSessionSignal(ctx, session, ids, jobs.WaitOptions{}, signal)
 	if ctx.Err() != nil {
 		for _, child := range children {
 			if child.job != nil {
@@ -267,8 +285,9 @@ func (s *Spawner) foregroundJobs(ctx context.Context, tasks []spawnTask) (string
 		}
 		return "", ctx.Err()
 	}
-	if steered {
-		return s.promote(ctx, jm, session, children, results)
+	collectForegroundEvidence(ctx, jm, children, results)
+	if steered && outcome == jobs.WaitCancelled {
+		return s.promote(jm, session, children, results, head)
 	}
 	out := make([]spawnResult, len(tasks))
 	for i, child := range children {
@@ -279,6 +298,40 @@ func (s *Spawner) foregroundJobs(ctx context.Context, tasks []spawnTask) (string
 		return "", err
 	}
 	return string(b), nil
+}
+
+// failedForeground reports a batch where nothing opened, without passing an
+// empty id list to the manager's "every running job" selection.
+func (s *Spawner) failedForeground(children []startedChild, head int) (string, error) {
+	out := make([]spawnResult, len(children))
+	for i, child := range children {
+		out[i] = s.foregroundResult(child, nil, head)
+	}
+	b, err := json.Marshal(map[string]any{"agents": out})
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// collectForegroundEvidence merges the receipts of children that already
+// finished; a running child keeps them on its job for its collecting turn.
+func collectForegroundEvidence(ctx context.Context, jm *jobs.Manager, children []startedChild, results []jobs.Result) {
+	if planmode.Active(ctx) {
+		return
+	}
+	status := make(map[string]jobs.Status, len(results))
+	for _, result := range results {
+		status[result.ID] = result.Status
+	}
+	for _, child := range children {
+		if child.job == nil {
+			continue
+		}
+		if st, ok := status[child.job.ID]; ok && st != jobs.Running {
+			jm.MergeEvidenceForSession(ctx, child.job.ID)
+		}
+	}
 }
 
 func (s *Spawner) foregroundResult(child startedChild, results []jobs.Result, head int) spawnResult {
@@ -308,15 +361,13 @@ func (s *Spawner) foregroundResult(child startedChild, results []jobs.Result, he
 	return res
 }
 
-// promote leaves the foreground call without stopping its children. The result
-// is the background shape, and each still-running job starts notifying its
-// completion so the parent can collect it in a later turn.
-func (s *Spawner) promote(_ context.Context, jm *jobs.Manager, session string, children []startedChild, results []jobs.Result) (string, error) {
-	running := map[string]bool{}
+// promote leaves the foreground call without stopping its children. Finished
+// children carry their answer in the background shape; each still-running job
+// starts notifying its completion so the parent can collect it in a later turn.
+func (s *Spawner) promote(jm *jobs.Manager, session string, children []startedChild, results []jobs.Result, head int) (string, error) {
+	status := make(map[string]jobs.Status, len(results))
 	for _, result := range results {
-		if result.Status == jobs.Running {
-			running[result.ID] = true
-		}
+		status[result.ID] = result.Status
 	}
 	out := make([]backgroundResult, len(children))
 	for i, child := range children {
@@ -324,16 +375,25 @@ func (s *Spawner) promote(_ context.Context, jm *jobs.Manager, session string, c
 			out[i] = backgroundResult{Title: child.title, Error: child.err.Error()}
 			continue
 		}
-		if running[child.job.ID] {
-			jm.SetCompletionNotification(session, child.job.ID, true)
+		st, known := jm.PromoteCompletion(session, child.job.ID)
+		if !known {
+			st = status[child.job.ID]
 		}
-		out[i] = backgroundResult{Title: child.title, Ref: child.handle.Ref, Job: child.job.ID}
+		if st != "" && st != jobs.Running {
+			res := s.foregroundResult(child, results, head)
+			out[i] = backgroundResult{
+				Title: res.Title, Ref: res.Ref, Job: res.Job, Status: st,
+				Chars: res.Chars, Head: res.Head, More: res.More, Read: res.Read, Wrote: res.Wrote, Error: res.Error,
+			}
+			continue
+		}
+		out[i] = backgroundResult{Title: child.title, Ref: child.handle.Ref, Job: child.job.ID, Status: jobs.Running}
 	}
 	b, err := json.Marshal(map[string]any{"background": true, "agents": out})
 	if err != nil {
 		return "", err
 	}
-	msg := "\n\nThe user sent mid-turn guidance while this foreground call was waiting, so the unfinished sub-agents were left running in the background. Read the guidance at your next model request. Each result arrives as a new turn when it finishes; if you need one sooner, wait for its job, or read it with " + spawnReadToolRef + " using its ref. The job id in each entry can be stopped with kill_shell."
+	msg := "\n\nMid-turn guidance arrived while this foreground call was waiting, so the unfinished sub-agents were left running in the background. Read the guidance at your next model request. A finished child is listed with its answer here; a still-running one reports its result as a new turn when it finishes, and you can also wait for its job or read it with " + spawnReadToolRef + " using its ref. The job id in each entry can be stopped with kill_shell."
 	return string(b) + msg, nil
 }
 

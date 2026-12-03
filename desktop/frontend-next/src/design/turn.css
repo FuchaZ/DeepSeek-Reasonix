@@ -67,6 +67,10 @@
 .think > summary .fold::before { width: 10px; height: 10px; color: var(--faint); }
 .think > summary:hover .fold { color: var(--text); }
 .think .thinking-preview { margin: 4px 0 0 16px; color: var(--faint); font: var(--w-think) var(--fs-meta)/1.5 var(--ui); }
+.think .thinking-preview[data-roll] { display: block; height: 1.5em; overflow: hidden; }
+.think .thinking-preview[data-roll] .think-roll { display: block; transform: translateY(-50%); animation: think-roll var(--t-card) var(--ease-out); }
+.think .thinking-preview[data-roll] .think-roll-line { display: block; height: 1.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes think-roll { from { transform: translateY(0); } }
 .think .tk { margin-top: 8px; padding-left: 18px; color: var(--muted); font: var(--w-think) var(--fs-ui)/1.75 var(--ui); }
 .think[open] { margin-bottom: 8px; }
 .think::details-content { transition: block-size 240ms var(--ease-out), content-visibility var(--t-panel) allow-discrete; }
@@ -86,6 +90,7 @@
 .think-note { margin: 4px 0 0 16px; color: var(--faint); font: var(--w-think) var(--fs-meta)/1.5 var(--ui); }
 @media (prefers-reduced-motion: reduce) {
   .think-sweep { background: none; color: var(--muted); animation: none; }
+  .think .thinking-preview[data-roll] .think-roll { animation: none; }
   .think[data-settled] .think-label { animation: none; }
   .think-out { display: none; }
   .think::details-content { transition: none; }

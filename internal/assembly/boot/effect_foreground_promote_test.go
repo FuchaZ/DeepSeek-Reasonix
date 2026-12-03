@@ -154,4 +154,18 @@ model = "x"
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	select {
+	case <-turnDone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the promoted job's completion did not open a turn")
+	}
+	prov.mu.Lock()
+	reqs = append([]provider.Request(nil), prov.parentReqs...)
+	prov.mu.Unlock()
+	if len(reqs) < 3 {
+		t.Fatalf("parent made %d requests, want a turn opened by the completed job", len(reqs))
+	}
+	if after := messageContents(reqs[2].Messages); !strings.Contains(after, "subagent-1 (hold) — done") {
+		t.Fatalf("the completion turn did not report the finished job (%d requests):\n%s", len(reqs), after)
+	}
 }

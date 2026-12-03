@@ -133,6 +133,8 @@ type Options struct {
 	// ParentNotifier sends a message to the agent that delegated this run. A
 	// child's message_parent tool uses it; nil means this agent has no parent.
 	ParentNotifier func(text string) bool
+	// HostAuthoredPrompt marks the run's opening prompt as host guidance, not the user's words.
+	HostAuthoredPrompt bool
 	// ObserveRoot is where an unclassified call's effect is observed by walking
 	// the workspace before and after it. Set it only for an agent no other
 	// foreground writer runs beside; empty falls back to WriteWorkspaceRoot.

@@ -73,10 +73,24 @@ func (t *parentMessageTool) Execute(ctx context.Context, args json.RawMessage) (
 	t.mu.Unlock()
 	notify, ok := tool.ParentNotifierFrom(ctx)
 	if !ok || notify == nil {
+		t.releaseStamp(now)
 		return "", fmt.Errorf("parent.message_unavailable: this run has no parent session accepting messages")
 	}
 	if !notify(text) {
+		t.releaseStamp(now)
 		return "", fmt.Errorf("parent.not_running: the parent turn is no longer accepting messages")
 	}
 	return "Message delivered to the parent session; it reads it at its next model request.", nil
+}
+
+// releaseStamp returns the reservation of a message that was never delivered.
+func (t *parentMessageTool) releaseStamp(at time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i, sent := range t.sent {
+		if sent.Equal(at) {
+			t.sent = append(t.sent[:i], t.sent[i+1:]...)
+			return
+		}
+	}
 }

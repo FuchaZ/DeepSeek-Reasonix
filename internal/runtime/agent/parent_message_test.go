@@ -44,6 +44,23 @@ func TestParentMessageToolRefusesWhatItCannotDeliver(t *testing.T) {
 	}
 }
 
+// A message the parent never received does not spend the child's rate budget:
+// after the parent ends, every attempt still says not_running instead of
+// turning into a rate-limit error.
+func TestParentMessageToolCountsOnlyDeliveredMessages(t *testing.T) {
+	msg := NewParentMessageTool()
+	closed := tool.WithParentNotifier(context.Background(), func(string) bool { return false })
+	for i := range maxParentMessagesPerMinute + 1 {
+		if _, err := msg.Execute(closed, json.RawMessage(`{"text":"progress"}`)); err == nil || !strings.Contains(err.Error(), "parent.not_running") {
+			t.Fatalf("closed parent, message %d = %v, want not_running", i+1, err)
+		}
+	}
+	open := tool.WithParentNotifier(context.Background(), func(string) bool { return true })
+	if _, err := msg.Execute(open, json.RawMessage(`{"text":"progress"}`)); err != nil {
+		t.Fatalf("a delivered message was refused after dropped attempts: %v", err)
+	}
+}
+
 func TestParentMessageToolRateLimitsOneChild(t *testing.T) {
 	msg := NewParentMessageTool()
 	ctx := tool.WithParentNotifier(context.Background(), func(string) bool { return true })

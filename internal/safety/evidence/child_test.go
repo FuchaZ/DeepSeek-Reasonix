@@ -9,7 +9,7 @@ import (
 func TestMetaToolsDoNotMutate(t *testing.T) {
 	for _, name := range []string{
 		"run_skill", "read_skill", "read_only_skill", "spawn_agents",
-		"explore", "research", "review", "security_review", "use_capability",
+		"send_subagent_message", "explore", "research", "review", "security_review", "use_capability",
 	} {
 		if ToolCallMutates(name, json.RawMessage(`{}`), false) {
 			t.Fatalf("%s must not count as mutation", name)

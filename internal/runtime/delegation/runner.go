@@ -68,6 +68,8 @@ type RunSpec struct {
 	// ResumeRef names a finished child whose stored conversation this run
 	// continues under the same ref.
 	ResumeRef string
+	// HostGuidance marks the resume prompt as host-authored guidance.
+	HostGuidance bool
 }
 
 type RunOutput struct {
@@ -191,10 +193,8 @@ func (r *Runner) Start(ctx context.Context, spec RunSpec) (*RunHandle, error) {
 }
 
 // startBackground runs the prepared child under the job's context. That context
-// is the only thing that may end the run: the turn that started it must not cut
-// it short, and a cancelled job must — an earlier version ran on
-// context.Background() to get the first and lost the second, so stopping the job
-// left the child alive and the job waiting on it forever.
+// is the only thing that may end the run: a finishing turn must not cut it
+// short, and a stopped job must end it.
 func (r *Runner) startBackground(ctx context.Context, prep *runPrepare, h *RunHandle) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -331,6 +331,7 @@ func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, err
 		return nil, fmt.Errorf("sub-agent model: %w", err)
 	}
 	readOnly := spec.ReadOnly || agent.PlanModeFromContext(ctx)
+	spec.ReadOnly = readOnly
 	var subReg *tool.Registry
 	if readOnly {
 		names := spec.Tools
@@ -364,6 +365,9 @@ func (r *Runner) prepareRun(ctx context.Context, spec RunSpec) (*runPrepare, err
 	opts := r.RunOptions(ctx, r.steps(spec.MaxSteps), price, window, childDepth)
 	if r.Identity != nil {
 		opts.ModelRef, _ = r.Identity(modelRef, effortRef)
+	}
+	if spec.HostGuidance {
+		opts.HostAuthoredPrompt = true
 	}
 	// A sub-agent runs at the model's automatic depth: it does not take the
 	// parent turn's request-scoped effort, which is the parent's own choice.
@@ -433,7 +437,16 @@ func (r *Runner) run(ctx context.Context, prep *runPrepare, out io.Writer) (RunO
 			r.Store.attachSteerer(prep.run.Ref, st)
 		}
 	}
-	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+prep.spec.Task, opts, newChildSink(parent, tracker))
+	task := prep.spec.Task
+	if prep.spec.HostGuidance {
+		task = sessionstore.MidTurnSteerSource(parentGuidancePrefix+"\n"+task, sessionstore.SteerByHost)
+		if strings.TrimSpace(opts.ClassifierTaskText) == "" {
+			opts.ClassifierTaskText = prep.spec.Task
+		}
+	}
+	// Captured before the run so a resumed child reports only what this run touched.
+	before := len(prep.run.Session.Snapshot())
+	answer, err := runChild(childCtx, prep.prov, prep.subReg, prep.run.Session, agent.SubagentImageNote(ctx)+task, opts, newChildSink(parent, tracker))
 	tracker.finish(ctx.Err() != nil, err)
 	if err != nil {
 		return RunOutput{Ref: prep.run.Ref}, joinErr(err, r.Store.saveCancelledOrFailed(prep.run, ctx))
@@ -441,7 +454,8 @@ func (r *Runner) run(ctx context.Context, prep *runPrepare, out io.Writer) (RunO
 	if err := r.Store.SaveCompleted(prep.run); err != nil {
 		return RunOutput{Ref: prep.run.Ref, Answer: answer}, err
 	}
-	read, wrote := touchedPaths(prep.run.Session.Snapshot())
+	messages := prep.run.Session.Snapshot()
+	read, wrote := touchedPaths(messages[before:])
 	return RunOutput{Ref: prep.run.Ref, Answer: answer, Read: read, Wrote: wrote}, nil
 }
 
@@ -471,6 +485,7 @@ func (r *Runner) prepare(ctx context.Context, spec RunSpec, system string, subRe
 		ToolContext:      childToolIdentityContext(ctx),
 		Model:            model,
 		Effort:           effort,
+		ReadOnly:         spec.ReadOnly,
 		ResumedFrom:      spec.ResumeRef,
 	}
 	if spec.ResumeRef != "" {

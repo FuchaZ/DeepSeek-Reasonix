@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"reasonix/internal/contract/tool"
 	"reasonix/internal/runtime/agent"
 	"reasonix/internal/runtime/writeclaim"
+	"reasonix/internal/safety/evidence"
 	"reasonix/internal/state/sessionstore"
 	"reasonix/internal/tools/jobs"
 )
@@ -385,6 +387,58 @@ func TestBackgroundAnswerCarriesTheTouchedFiles(t *testing.T) {
 	}
 }
 
+// A resumed child reports what its new run touched, not every path its stored
+// conversation touched before the resume.
+func TestResumeReportsOnlyItsOwnTouchedPaths(t *testing.T) {
+	root := testenv.TempDir(t)
+	store := NewSubagentStore(testenv.TempDir(t))
+	runner := resumeRunner(t, store, root, &resumeTouchedProvider{})
+	ctx := agent.WithParentSession(context.Background(), "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	first, err := runner.Run(ctx, RunSpec{Title: "reader", Task: "first", Kind: "task", Name: "reader", ParentMessages: true})
+	if err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if len(first.Read) != 1 || first.Read[0] != "a.go" {
+		t.Fatalf("first run read = %v, want a.go", first.Read)
+	}
+	second, err := runner.Run(ctx, RunSpec{
+		Title: "reader", Task: "continue", Kind: "task", Name: "reader",
+		ResumeRef: first.Ref, HostGuidance: true, ParentMessages: true,
+	})
+	if err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if len(second.Read) != 1 || second.Read[0] != "c.go" {
+		t.Fatalf("resumed read = %v, want only this run's c.go", second.Read)
+	}
+}
+
+// resumeTouchedProvider asks for one read_file call per run, with a different
+// path each time, so the two runs' reported paths tell each other apart.
+type resumeTouchedProvider struct{ turn int }
+
+func (*resumeTouchedProvider) Name() string { return "resume-touched" }
+
+func (p *resumeTouchedProvider) Stream(context.Context, provider.Request) (<-chan provider.Chunk, error) {
+	p.turn++
+	ch := make(chan provider.Chunk, 3)
+	if p.turn%2 == 1 {
+		path := "a.go"
+		if p.turn > 2 {
+			path = "c.go"
+		}
+		ch <- provider.Chunk{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "read-" + path, Name: "read_file", Arguments: `{"path":"` + path + `"}`}}
+	} else if p.turn == 2 {
+		ch <- provider.Chunk{Type: provider.ChunkText, Text: "first"}
+	} else {
+		ch <- provider.Chunk{Type: provider.ChunkText, Text: "second"}
+	}
+	ch <- provider.Chunk{Type: provider.ChunkDone}
+	close(ch)
+	return ch, nil
+}
+
 type holdProvider struct{ release chan struct{} }
 
 func (holdProvider) Name() string { return "hold" }
@@ -427,6 +481,7 @@ func TestSpawnForegroundPromotesToBackgroundOnSteer(t *testing.T) {
 	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
 	signal := make(chan struct{})
 	ctx = tool.WithSteerSignal(ctx, signal)
+	ctx = tool.WithUserSteerSignal(ctx, signal)
 
 	done := make(chan string, 1)
 	go func() {
@@ -468,6 +523,88 @@ func TestSpawnForegroundPromotesToBackgroundOnSteer(t *testing.T) {
 	}
 }
 
+// Only the user's own guidance may leave a foreground batch in the background:
+// a host notice — a child's message_parent is one — must not reshape the call.
+func TestSpawnForegroundKeepsWaitingThroughHostGuidance(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2,
+		Provider: &holdStartedProvider{started: started, release: release},
+		Store:    NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	hostSignal, userSignal := make(chan struct{}), make(chan struct{})
+	ctx = tool.WithSteerSignal(ctx, hostSignal)
+	ctx = tool.WithUserSteerSignal(ctx, userSignal)
+
+	done := make(chan string, 1)
+	go func() {
+		raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"a","task":"first"}],"run_in_background":false}`))
+		if err != nil {
+			done <- "ERR: " + err.Error()
+			return
+		}
+		done <- raw
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the child never started")
+	}
+	close(hostSignal)
+	select {
+	case raw := <-done:
+		t.Fatalf("host guidance ended a foreground batch: %s", raw)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case raw := <-done:
+		var got struct {
+			Agents []spawnResult `json:"agents"`
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("foreground answer = %q: %v", raw, err)
+		}
+		if len(got.Agents) != 1 || got.Agents[0].Head != "held-answer" {
+			t.Fatalf("foreground answer = %+v, want the answer collected in-turn", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the foreground batch did not return after its child finished")
+	}
+}
+
+type holdStartedProvider struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (*holdStartedProvider) Name() string { return "hold-started" }
+
+func (p *holdStartedProvider) Stream(ctx context.Context, _ provider.Request) (<-chan provider.Chunk, error) {
+	select {
+	case p.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+	}
+	ch := make(chan provider.Chunk, 2)
+	ch <- provider.Chunk{Type: provider.ChunkText, Text: "held-answer"}
+	ch <- provider.Chunk{Type: provider.ChunkDone}
+	close(ch)
+	return ch, nil
+}
+
 func TestSpawnForegroundCollectsItsOwnResultWithoutACompletionTurn(t *testing.T) {
 	jm := jobs.NewManager(event.Discard)
 	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
@@ -501,6 +638,154 @@ func TestSpawnForegroundCollectsItsOwnResultWithoutACompletionTurn(t *testing.T)
 	case ev := <-observed:
 		t.Fatalf("a collected foreground job notified a completion turn: %+v", ev)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// finishOrHoldProvider answers the fast child at once and holds the slow one
+// until release, so a foreground batch can be steered with one child terminal.
+type finishOrHoldProvider struct {
+	fastDone chan struct{}
+	release  chan struct{}
+	once     sync.Once
+}
+
+func (*finishOrHoldProvider) Name() string { return "finish-or-hold" }
+
+func (p *finishOrHoldProvider) Stream(ctx context.Context, req provider.Request) (<-chan provider.Chunk, error) {
+	ch := make(chan provider.Chunk, 2)
+	if strings.Contains(lastUserContent(req.Messages), "hold") {
+		select {
+		case <-p.release:
+		case <-ctx.Done():
+		}
+		ch <- provider.Chunk{Type: provider.ChunkText, Text: "slow-answer"}
+	} else {
+		p.once.Do(func() { close(p.fastDone) })
+		ch <- provider.Chunk{Type: provider.ChunkText, Text: "fast-answer"}
+	}
+	ch <- provider.Chunk{Type: provider.ChunkDone}
+	close(ch)
+	return ch, nil
+}
+
+func lastUserContent(msgs []provider.Message) string {
+	for i := range slices.Backward(msgs) {
+		if msgs[i].Role == provider.RoleUser {
+			return msgs[i].Content
+		}
+	}
+	return ""
+}
+
+// A child that finished before the steer must keep its answer in the promoted
+// result: its completion notification was suppressed, so no later turn can
+// arrive to carry it.
+func TestSpawnForegroundPromoteKeepsFinishedChildrensAnswers(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	observed := make(chan jobs.CompletionEvent, 2)
+	jm.SetCompletionObserver(recordingCompletionObserver{events: observed})
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	prov := &finishOrHoldProvider{fastDone: make(chan struct{}), release: make(chan struct{})}
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: prov,
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	signal := make(chan struct{})
+	ctx = tool.WithSteerSignal(ctx, signal)
+	ctx = tool.WithUserSteerSignal(ctx, signal)
+
+	done := make(chan string, 1)
+	go func() {
+		raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"fast","task":"finish quickly"},{"title":"slow","task":"hold until released"}],"run_in_background":false}`))
+		if err != nil {
+			done <- "ERR: " + err.Error()
+			return
+		}
+		done <- raw
+	}()
+
+	select {
+	case <-prov.fastDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fast child never answered")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		views := jm.RunningForSession("parent-session")
+		if len(views) == 1 && views[0].Label == "slow" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("running jobs = %+v, want only the slow child", views)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(signal)
+
+	var raw string
+	select {
+	case raw = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the foreground spawn did not yield to the steer")
+	}
+	if strings.HasPrefix(raw, "ERR:") {
+		t.Fatal(raw)
+	}
+	var got struct {
+		Background bool `json:"background"`
+		Agents     []struct {
+			Title  string `json:"title"`
+			Ref    string `json:"ref"`
+			Job    string `json:"job"`
+			Status string `json:"status"`
+			Head   string `json:"head"`
+		} `json:"agents"`
+	}
+	body := raw
+	if i := strings.Index(raw, "\n\n"); i >= 0 {
+		body = raw[:i]
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("promoted answer is not the expected JSON: %v\n%s", err, raw)
+	}
+	var fastJob, slowJob string
+	for _, a := range got.Agents {
+		switch a.Title {
+		case "fast":
+			fastJob = a.Job
+			if a.Status != string(jobs.Done) || !strings.Contains(a.Head, "fast-answer") {
+				t.Fatalf("finished child = %+v, want done with its answer", a)
+			}
+		case "slow":
+			slowJob = a.Job
+			if a.Status != string(jobs.Running) || a.Head != "" {
+				t.Fatalf("running child = %+v, want running without an answer", a)
+			}
+		}
+	}
+	if !got.Background || fastJob == "" || slowJob == "" {
+		t.Fatalf("promoted answer = %+v, want both children with job ids", got)
+	}
+
+	close(prov.release)
+	select {
+	case ev := <-observed:
+		if ev.JobID != slowJob {
+			t.Fatalf("completion = %+v, want the slow job %s", ev, slowJob)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the promoted slow child did not notify its completion")
+	}
+	select {
+	case ev := <-observed:
+		t.Fatalf("a finished promoted child opened a completion turn: %+v", ev)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
 
@@ -1005,4 +1290,130 @@ func TestBackgroundJobCancellationEndsTheChild(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("the job was still waiting on its child long after it was stopped")
+}
+
+// Background is the default only where a persisted parent session can carry
+// the child; without one the omitted flag keeps the foreground path.
+func TestSpawnDefaultsToForegroundWithoutAPersistedParentSession(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: oneTextProvider{},
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := jobs.WithManager(context.Background(), jm)
+	ctx = jobs.WithSession(ctx, "ephemeral")
+	raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"t","task":"do it"}]}`))
+	if err != nil {
+		t.Fatalf("foreground default: %v", err)
+	}
+	var got struct {
+		Background bool          `json:"background"`
+		Agents     []spawnResult `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("answer is not the expected JSON: %v\n%s", err, raw)
+	}
+	if got.Background || len(got.Agents) != 1 || got.Agents[0].Head != "done" {
+		t.Fatalf("answer = %+v, want the foreground child's answer", got)
+	}
+}
+
+// An explicit background request needs both a manager and a persisted parent;
+// without either it is refused instead of returning a batch that cannot run.
+func TestSpawnRefusesExplicitBackgroundWithoutAPersistedParentSession(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	defer jm.CloseWithGrace(2 * time.Second)
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: oneTextProvider{},
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := jobs.WithManager(context.Background(), jm)
+	_, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"t","task":"do it"}],"run_in_background":true}`))
+	if err == nil || !strings.Contains(err.Error(), "run_in_background is not available") {
+		t.Fatalf("explicit background without a parent session = %v, want a refusal", err)
+	}
+}
+
+// An empty started-id list means nothing opened, not "every job in the
+// session": a failed batch must not wait on unrelated background work.
+func TestSpawnForegroundDoesNotWaitOnUnrelatedJobsWhenEveryChildFailsToOpen(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	jm.StartForSession("parent-session", "bash", "blocker", func(ctx context.Context, _ io.Writer) (string, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return "", nil
+	})
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: oneTextProvider{},
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ctx := agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session")
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	done := make(chan string, 1)
+	go func() {
+		raw, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"bad","task":"do it","tools":["grep"]}],"run_in_background":false}`))
+		if err != nil {
+			done <- "ERR: " + err.Error()
+			return
+		}
+		done <- raw
+	}()
+	select {
+	case raw := <-done:
+		if strings.HasPrefix(raw, "ERR:") {
+			t.Fatal(raw)
+		}
+		var got struct {
+			Agents []spawnResult `json:"agents"`
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatalf("answer is not the expected JSON: %v\n%s", err, raw)
+		}
+		if len(got.Agents) != 1 || !strings.Contains(got.Agents[0].Error, "read_file") {
+			t.Fatalf("answer = %+v, want the tool-narrowing error", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the foreground spawn waited on an unrelated job")
+	}
+}
+
+// A foreground spawn collects the children itself, so their receipts must
+// enter the calling turn's ledger just as a background job's do.
+func TestSpawnForegroundMergesChildEvidenceIntoTheCallingTurn(t *testing.T) {
+	jm := jobs.NewManager(event.Discard)
+	t.Cleanup(func() { jm.CloseWithGrace(2 * time.Second) })
+	registry := tool.NewRegistry()
+	registry.Add(fakeTool{name: "read_file", readOnly: true})
+	registry.Add(fakeTool{name: "write_file"})
+	runner := &Runner{RunnerOptions{
+		Registry: registry, MaxDepth: 2, Provider: &toolCallThenTextProvider{},
+		Store: NewSubagentStore(testenv.TempDir(t)), SystemPrompt: "sys",
+		RunOptions: func(context.Context, int, *provider.Pricing, int, int) agent.Options { return agent.Options{} },
+	}}
+	ledger := evidence.NewLedger()
+	ctx := evidence.WithLedger(agent.WithParentSession(jobs.WithManager(context.Background(), jm), "parent-session"), ledger)
+	ctx = jobs.WithSession(ctx, "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	if _, err := NewSpawner(runner).Execute(ctx, json.RawMessage(`{"tasks":[{"title":"writer","task":"write a file"}],"run_in_background":false}`)); err != nil {
+		t.Fatalf("foreground spawn: %v", err)
+	}
+	if _, ok := ledger.LatestSuccessfulMutationIndex(); !ok {
+		t.Fatal("the foreground child's write did not reach the calling turn's ledger")
+	}
 }

@@ -31,7 +31,9 @@ type SubagentSpec struct {
 	ParentSession    string
 	ParentToolCallID string
 	// ParentTurn is the in-flight marker id of the turn that spawned the run.
-	ParentTurn   string
+	ParentTurn string
+	// ReadOnly is the child's strict read-only ceiling.
+	ReadOnly     bool
 	SystemPrompt string
 	// ExecutionID is the execution this run belongs to, allocated before the
 	// work was opened. A store ref cannot stand in for it: work the scheduler
@@ -318,6 +320,12 @@ func (s *SubagentStore) PrepareResume(ref string, spec SubagentSpec) (*SubagentR
 		return nil, err
 	}
 	meta.Ref = ref
+	// A run belongs to the conversation that started it. A descendant may read
+	// a finished child, but resuming would rewrite the record's owner and take
+	// the run away from that conversation.
+	if strings.TrimSpace(meta.ParentSession) != strings.TrimSpace(spec.ParentSession) {
+		return nil, fmt.Errorf("%w: %q was started by another conversation and cannot be resumed from this one", ErrSubagentNotOwned, ref)
+	}
 	if err := s.checkOwner(ref, meta, spec.ParentSession, spec.WorkspaceRoot); err != nil {
 		return nil, err
 	}
@@ -457,6 +465,18 @@ func (s *SubagentStore) lock(ref string) (func(), error) {
 		delete(s.locked, ref)
 		s.mu.Unlock()
 	}, nil
+}
+
+// starting reports whether this process holds a ref's start lock, which is
+// taken before its record is written: the child exists but cannot take
+// guidance yet.
+func (s *SubagentStore) starting(ref string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.locked[ref]
 }
 
 // held reports whether this process is running the child right now, which is

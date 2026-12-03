@@ -179,6 +179,13 @@ func (m *Manager) WaitForSession(ctx context.Context, parentSession string, ids 
 	}
 
 	for _, j := range targets {
+		// A job that already finished is not waiting for this observer, so its
+		// result wins over a cancellation that became ready in the same instant.
+		select {
+		case <-j.done:
+			continue
+		default:
+		}
 		select {
 		case <-j.done:
 		case <-ctx.Done():
@@ -224,6 +231,8 @@ func (m *Manager) WaitForSessionSignal(ctx context.Context, parentSession string
 	case <-signal:
 		cancel()
 		got := <-done
-		return got.results, got.outcome, true
+		// Only a cancelled wait was stopped by the guidance; one that already
+		// finished returned its results and must not be reported as incomplete.
+		return got.results, got.outcome, got.outcome == WaitCancelled
 	}
 }

@@ -73,12 +73,15 @@ run_skill(name="doc-rewriter", arguments="rewrite docs/01.md")
   `message_parent`. With jobs, it runs
   in the background by default and returns a job id per child; each result is a
   later turn.
-- Set `run_in_background=false` to hold the turn; if guidance arrives first, the
-  unfinished children move to the background and the call returns their job ids.
-  Without jobs, the call waits in the foreground when the flag is omitted.
+- Set `run_in_background=false` to hold the turn; if your guidance arrives
+  first, the unfinished children move to the background and the call returns
+  their job ids. Host notices and peer messages do not interrupt that hold.
+  Without a job manager or a persisted parent session, an omitted flag waits
+  in the foreground.
 - A child can be guided by its `ref` with `send_subagent_message`; a running
   child reads it at its next tool call, and a finished child is resumed in the
-  background from its stored conversation.
+  background from its stored conversation, keeping its original tool scope and
+  read-only posture. Only the conversation that started it may resume it.
 - Session defaults: `agent.max_subagent_concurrency` and
   `agent.max_parallel_writers` are 0 (no limit) unless you set them.
 

@@ -2305,9 +2305,12 @@ turn.
 Set `run_in_background=false` to hold the turn until every task finishes. If a
 mid-turn message arrives first, the unfinished children are left running in the
 background, the call returns their job ids, and the message is read at the next
-model request. A session without background jobs waits in the foreground when
-the flag is omitted, and an explicit background request there is refused. Read a
-result while it runs, or after, with `read_subagent_result`.
+model request. A child that had already finished returns its answer in that
+same result.
+
+A session without background jobs or a persisted parent session waits in the
+foreground when the flag is omitted; an explicit background request is refused.
+Read a result while it runs, or after, with `read_subagent_result`.
 
 `read_only_skill` runs an existing skill in an isolated read-only child: only
 read-only research tools plus safe foreground bash, returning only the final
@@ -2363,13 +2366,18 @@ The relay tool is on the provider-visible surface when delegation is enabled;
 The guidance is labelled as coming from the parent session, not from you.
 
 A finished child is resumed in the background from its stored conversation
-under the same ref; its new result arrives as a later turn.
+under the same ref, keeping its original tool scope and read-only posture; its
+new result arrives as a later turn. A record written before the posture was
+stored recovers it from the plan-mode block on its first turn.
+
+Only the conversation that started a child may resume it; a descendant
+conversation can still read it. Resuming needs a background job manager.
 `read_subagent_result` reads the latest answer.
 Mid-turn guidance you type reaches the **parent** turn at its next tool
 boundary, and a `wait` returns early when guidance is waiting so the parent is
 not held behind it. An explicit `run_in_background=false` call holds the turn
-only until guidance arrives; then its unfinished children move to the
-background.
+only until your guidance arrives; then its unfinished children move to the
+background. A host notice or another session's message does not end that hold.
 
 The interactive two-model Planner uses a dedicated construction path
 (`NewPlannerAgent`): it still blocks bash, file writers, and ordinary writers,

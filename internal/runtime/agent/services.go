@@ -65,6 +65,8 @@ type agentServices struct {
 	hooks ToolHooks
 	// parentNotifier reaches this agent's delegating parent; nil at the root.
 	parentNotifier func(string) bool
+	// hostAuthoredPrompt marks the opening prompt as host guidance.
+	hostAuthoredPrompt bool
 	// asker lets the `ask` tool put questions to the user; nil in headless runs.
 	asker Asker
 	// postureLocked freezes gate and asker; see LockPosture.
@@ -109,26 +111,27 @@ func newAgentServices(
 	configWrite tool.ConfigWriteApprover, hooks ToolHooks, opts Options,
 ) agentServices {
 	return agentServices{
-		prov:              prov,
-		triage:            opts.TriageProvider,
-		triageRef:         opts.TriageModelRef,
-		triagePricing:     opts.TriagePricing,
-		screenExternal:    opts.ScreenExternalContent,
-		tools:             tools,
-		pricing:           opts.Pricing,
-		sink:              sink,
-		gate:              gate,
-		checkTargetAccess: opts.CheckTargetAccess,
-		extensions:        opts.Extensions,
-		recoveryGate:      opts.RecoveryGate,
-		sandboxEscape:     sandboxEscape,
-		configWrite:       configWrite,
-		hooks:             hooks,
-		parentNotifier:    opts.ParentNotifier,
-		jobs:              opts.Jobs,
-		memQueue:          opts.MemoryQueue,
-		writeScheduler:    opts.WriteScheduler,
-		workspaceLease:    opts.WorkspaceLease,
-		mutationObserver:  opts.MutationObserver,
+		prov:               prov,
+		triage:             opts.TriageProvider,
+		triageRef:          opts.TriageModelRef,
+		triagePricing:      opts.TriagePricing,
+		screenExternal:     opts.ScreenExternalContent,
+		tools:              tools,
+		pricing:            opts.Pricing,
+		sink:               sink,
+		gate:               gate,
+		checkTargetAccess:  opts.CheckTargetAccess,
+		extensions:         opts.Extensions,
+		recoveryGate:       opts.RecoveryGate,
+		sandboxEscape:      sandboxEscape,
+		configWrite:        configWrite,
+		hooks:              hooks,
+		parentNotifier:     opts.ParentNotifier,
+		hostAuthoredPrompt: opts.HostAuthoredPrompt,
+		jobs:               opts.Jobs,
+		memQueue:           opts.MemoryQueue,
+		writeScheduler:     opts.WriteScheduler,
+		workspaceLease:     opts.WorkspaceLease,
+		mutationObserver:   opts.MutationObserver,
 	}
 }

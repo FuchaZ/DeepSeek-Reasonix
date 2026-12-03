@@ -14,6 +14,9 @@ afterEach(() => {
 
 const item = { t: "say" as const, id: "s", text: "answer", reasoning: "先检查配置文件。然后再看日志。", done: true };
 const peek = (el: HTMLElement) => el.querySelector(".thinking-preview");
+// The live preview's one-line window; the first entry is the line rolling out.
+const shownLines = (el: HTMLElement) =>
+  [...el.querySelectorAll(".thinking-preview .think-roll-line")].map((l) => l.textContent);
 
 describe("collapsed thinking previews", () => {
   it("shows the opening text only when enabled and collapsed", async () => {
@@ -29,17 +32,60 @@ describe("collapsed thinking previews", () => {
     expect(peek(container)).toBeNull();
   });
 
-  it("retains the opening as more reasoning streams, then survives completion", async () => {
+  it("follows the newest line while thinking streams, then returns to its opening", async () => {
     setShowsThinkingPreview(true);
     const { container, rerender } = render(<SayCard item={{ ...item, done: false, text: "", reasoning: "  First step." }} />);
     expect(peek(container)?.textContent).toBe("First step.");
-    const reasoning = `  First step.\n${"More reasoning. ".repeat(30)}`;
+    const reasoning = "  First step.\n  Second step.";
     rerender(<SayCard item={{ ...item, done: false, text: "", reasoning }} />);
-    // The opening is on screen at once; the rest arrives at the stream's pace.
+    // The opening is on screen at once; the new line arrives at the stream's pace.
     expect(peek(container)?.textContent).toBe("First step.");
-    await waitFor(() => expect(peek(container)?.textContent).toBe(reasoning.trimStart()));
+    await waitFor(() => expect(shownLines(container)).toEqual(["First step.", "Second step."]));
+    expect(peek(container)?.hasAttribute("data-roll")).toBe(true);
+    // The thought is over: the preview is its opening again, with no roll.
     rerender(<SayCard item={{ ...item, reasoning }} />);
     expect(peek(container)?.textContent).toBe(reasoning.trimStart());
+    expect(peek(container)?.hasAttribute("data-roll")).toBe(false);
+  });
+
+  it("shows the newest line of a thought drawn mid-stream without rolling it in", () => {
+    setShowsThinkingPreview(true);
+    const { container } = render(<SayCard item={{ ...item, done: false, text: "", reasoning: "先看目录。\n再看配置。\n最后跑测试。" }} />);
+    expect(shownLines(container)).toEqual(["最后跑测试。"]);
+    expect(peek(container)?.hasAttribute("data-roll")).toBe(false);
+  });
+
+  it("does not roll while the newest line is still growing", async () => {
+    setShowsThinkingPreview(true);
+    const live = { ...item, done: false, text: "", reasoning: "检查" };
+    const { container, rerender } = render(<SayCard item={live} />);
+    rerender(<SayCard item={{ ...live, reasoning: "检查配置" }} />);
+    await waitFor(() => expect(shownLines(container)).toEqual(["检查配置"]));
+    expect(peek(container)?.hasAttribute("data-roll")).toBe(false);
+  });
+
+  it("rolls each new line over the one before it, announced as only the current line", async () => {
+    setShowsThinkingPreview(true);
+    const live = { ...item, done: false, text: "", reasoning: "先看目录。" };
+    const { container, rerender } = render(<SayCard item={live} />);
+    rerender(<SayCard item={{ ...live, reasoning: "先看目录。\n再看配置。" }} />);
+    await waitFor(() => expect(shownLines(container)).toEqual(["先看目录。", "再看配置。"]));
+    expect(container.querySelector(".think-roll-line")?.getAttribute("aria-hidden")).toBe("true");
+    rerender(<SayCard item={{ ...live, reasoning: "先看目录。\n再看配置。\n最后跑测试。" }} />);
+    await waitFor(() => expect(shownLines(container)).toEqual(["再看配置。", "最后跑测试。"]));
+  });
+
+  it("under live, opens while the thought streams and previews the opening once the answer starts", () => {
+    setFoldModes({ thinking: "live" });
+    setShowsThinkingPreview(true);
+    const live = { ...item, id: "l", done: false, text: "", reasoning: "第一行\n第二行" };
+    const { container, rerender } = render(<SayCard item={live} />);
+    expect(container.querySelector("details")!.open).toBe(true);
+    expect(peek(container)).toBeNull();
+    rerender(<SayCard item={{ ...live, text: "答案", thoughtMs: 1200 }} />);
+    expect(container.querySelector("details")!.open).toBe(false);
+    expect(peek(container)?.textContent).toBe("第一行\n第二行");
+    expect(peek(container)?.hasAttribute("data-roll")).toBe(false);
   });
 
   it("opens while thinking, then previews when the answer starts, unless manually overridden", async () => {

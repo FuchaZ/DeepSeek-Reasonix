@@ -15,6 +15,7 @@ import (
 
 func metaFromSpec(ref string, status sessionstore.SubagentStatus, created, updated time.Time, spec SubagentSpec) sessionstore.SubagentMeta {
 	scope, schemaHash := toolIdentity(spec.Registry, spec.ToolContext)
+	readOnly := spec.ReadOnly
 	capsule := sessionstore.ContextCapsule{
 		WorkspaceRoot:      strings.TrimSpace(spec.WorkspaceRoot),
 		SystemPromptSource: strings.TrimSpace(spec.Kind),
@@ -43,6 +44,7 @@ func metaFromSpec(ref string, status sessionstore.SubagentStatus, created, updat
 		ToolSchemaHash:   capsule.ToolSchemaHash,
 		Model:            capsule.Model,
 		Effort:           capsule.Effort,
+		ReadOnly:         &readOnly,
 		Capsule:          capsule,
 		CapsuleHash:      capsule.Hash(),
 	}

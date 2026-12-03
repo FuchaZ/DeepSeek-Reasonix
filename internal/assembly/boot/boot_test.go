@@ -1322,7 +1322,7 @@ func (p *headlessTaskTestProvider) Stream(context.Context, provider.Request) (<-
 	var chunks []provider.Chunk
 	switch call {
 	case 0:
-		chunks = []provider.Chunk{{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "task-1", Name: "spawn_agents", Arguments: `{"tasks":[{"title":"callers","task":"find callers"}],"run_in_background":false}`}}}
+		chunks = []provider.Chunk{{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "task-1", Name: "spawn_agents", Arguments: `{"tasks":[{"title":"callers","task":"find callers"}]}`}}}
 	case 1:
 		chunks = []provider.Chunk{{Type: provider.ChunkText, Text: "subagent answer"}, {Type: provider.ChunkDone}}
 	default:
