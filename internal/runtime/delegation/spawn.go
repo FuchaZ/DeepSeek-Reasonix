@@ -235,9 +235,9 @@ func startJobForHandle(jm *jobs.Manager, session, title string, h *RunHandle, no
 	}, opts...)
 }
 
-// foreground waits for every child unless guidance arrives. With no job
-// manager it keeps the old blocking path; a promoted wait needs jobs to leave
-// its children running under.
+// foreground waits for every child unless the user steers. Without a job
+// manager it blocks for each child in turn; promotion needs jobs to leave
+// unfinished children running under.
 func (s *Spawner) foreground(ctx context.Context, tasks []spawnTask) (string, error) {
 	if _, ok := jobs.FromContext(ctx); !ok || strings.TrimSpace(agent.ParentSession(ctx)) == "" {
 		return s.foregroundBlocking(ctx, tasks)

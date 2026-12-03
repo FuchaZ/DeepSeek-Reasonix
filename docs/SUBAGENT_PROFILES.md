@@ -81,7 +81,7 @@ run_skill(name="doc-rewriter", arguments="rewrite docs/01.md")
 - A child can be guided by its `ref` with `send_subagent_message`; a running
   child reads it at its next tool call, and a finished child is resumed in the
   background from its stored conversation, keeping its original tool scope and
-  read-only posture.
+  read-only posture. Only the conversation that started it may resume it.
 - Session defaults: `agent.max_subagent_concurrency` and
   `agent.max_parallel_writers` are 0 (no limit) unless you set them.
 

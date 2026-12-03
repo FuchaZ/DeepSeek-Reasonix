@@ -2369,6 +2369,9 @@ A finished child is resumed in the background from its stored conversation
 under the same ref, keeping its original tool scope and read-only posture; its
 new result arrives as a later turn. A record written before the posture was
 stored recovers it from the plan-mode block on its first turn.
+
+Only the conversation that started a child may resume it; a descendant
+conversation can still read it. Resuming needs a background job manager.
 `read_subagent_result` reads the latest answer.
 Mid-turn guidance you type reaches the **parent** turn at its next tool
 boundary, and a `wait` returns early when guidance is waiting so the parent is

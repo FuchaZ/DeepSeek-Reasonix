@@ -386,6 +386,58 @@ func TestBackgroundAnswerCarriesTheTouchedFiles(t *testing.T) {
 	}
 }
 
+// A resumed child reports what its new run touched, not every path its stored
+// conversation touched before the resume.
+func TestResumeReportsOnlyItsOwnTouchedPaths(t *testing.T) {
+	root := testenv.TempDir(t)
+	store := NewSubagentStore(testenv.TempDir(t))
+	runner := resumeRunner(t, store, root, &resumeTouchedProvider{})
+	ctx := agent.WithParentSession(context.Background(), "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	first, err := runner.Run(ctx, RunSpec{Title: "reader", Task: "first", Kind: "task", Name: "reader", ParentMessages: true})
+	if err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if len(first.Read) != 1 || first.Read[0] != "a.go" {
+		t.Fatalf("first run read = %v, want a.go", first.Read)
+	}
+	second, err := runner.Run(ctx, RunSpec{
+		Title: "reader", Task: "continue", Kind: "task", Name: "reader",
+		ResumeRef: first.Ref, HostGuidance: true, ParentMessages: true,
+	})
+	if err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if len(second.Read) != 1 || second.Read[0] != "c.go" {
+		t.Fatalf("resumed read = %v, want only this run's c.go", second.Read)
+	}
+}
+
+// resumeTouchedProvider asks for one read_file call per run, with a different
+// path each time, so the two runs' reported paths tell each other apart.
+type resumeTouchedProvider struct{ turn int }
+
+func (*resumeTouchedProvider) Name() string { return "resume-touched" }
+
+func (p *resumeTouchedProvider) Stream(context.Context, provider.Request) (<-chan provider.Chunk, error) {
+	p.turn++
+	ch := make(chan provider.Chunk, 3)
+	if p.turn%2 == 1 {
+		path := "a.go"
+		if p.turn > 2 {
+			path = "c.go"
+		}
+		ch <- provider.Chunk{Type: provider.ChunkToolCall, ToolCall: &provider.ToolCall{ID: "read-" + path, Name: "read_file", Arguments: `{"path":"` + path + `"}`}}
+	} else if p.turn == 2 {
+		ch <- provider.Chunk{Type: provider.ChunkText, Text: "first"}
+	} else {
+		ch <- provider.Chunk{Type: provider.ChunkText, Text: "second"}
+	}
+	ch <- provider.Chunk{Type: provider.ChunkDone}
+	close(ch)
+	return ch, nil
+}
+
 type holdProvider struct{ release chan struct{} }
 
 func (holdProvider) Name() string { return "hold" }

@@ -40,9 +40,7 @@ type steerInbox struct {
 	drainedQueue bool
 	// running is true while a Run is executing. Intake is open only then.
 	running bool
-	// wake closes when guidance is admitted and is replaced under the lock, so
-	// every waiter sees the next admission without polling. A waiter starting
-	// after an admission gets a closed channel from signal.
+	// wake is closed and replaced under the lock on every admission.
 	wake chan struct{}
 	// wakeUser is wake for guidance only the person sent.
 	wakeUser chan struct{}

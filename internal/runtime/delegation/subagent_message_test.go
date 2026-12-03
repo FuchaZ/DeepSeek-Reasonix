@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -99,6 +100,58 @@ func TestGuidanceRefusalsKeepTheirIdentity(t *testing.T) {
 	}
 	if err := store.Steer("sa_0000000000000000", spec.ParentSession, spec.WorkspaceRoot, "hi"); !errors.Is(err, ErrSubagentNotFound) {
 		t.Fatalf("unknown ref = %v, want ErrSubagentNotFound", err)
+	}
+}
+
+// Between a ref's creation and its first stored record the child exists but
+// cannot take guidance yet; that is retryable settling, not an unknown ref.
+func TestSteerReportsAStartingChildAsSettling(t *testing.T) {
+	store, spec := viewFixture(t)
+	run, err := store.PrepareFresh(spec)
+	if err != nil {
+		t.Fatalf("PrepareFresh: %v", err)
+	}
+	defer run.Release()
+	if err := store.Steer(run.Ref, spec.ParentSession, spec.WorkspaceRoot, "hi"); !errors.Is(err, ErrSubagentSettling) {
+		t.Fatalf("steer during start = %v, want ErrSubagentSettling", err)
+	}
+}
+
+// A run belongs to the conversation that started it: a descendant may read a
+// finished child, but resuming from it would move the run's owner, so that is
+// refused and the record stays where it was.
+func TestResumeRefusesANonOwnerConversation(t *testing.T) {
+	store, spec := viewFixture(t)
+	run := startedRun(t, store, spec, said(provider.RoleUser, "task"))
+	if err := store.SaveCompleted(run); err != nil {
+		t.Fatalf("SaveCompleted: %v", err)
+	}
+	run.Release()
+
+	dir := filepath.Dir(store.dir)
+	for _, branch := range []sessionstore.BranchMeta{
+		{ID: spec.ParentSession},
+		{ID: "branch-session", ParentID: spec.ParentSession},
+	} {
+		path := filepath.Join(dir, branch.ID+".jsonl")
+		if err := sessionstore.SaveBranchMeta(path, branch); err != nil {
+			t.Fatalf("SaveBranchMeta(%s): %v", branch.ID, err)
+		}
+	}
+	resuming := spec
+	resuming.ParentSession = "branch-session"
+	if _, err := store.PrepareResume(run.Ref, resuming); !errors.Is(err, ErrSubagentNotOwned) {
+		t.Fatalf("resume from a descendant = %v, want ErrSubagentNotOwned", err)
+	}
+	meta, err := store.LoadMeta(run.Ref)
+	if err != nil {
+		t.Fatalf("LoadMeta: %v", err)
+	}
+	if meta.ParentSession != spec.ParentSession || meta.Status != sessionstore.SubagentCompleted {
+		t.Fatalf("record = %+v, want it left with its original owner and state", meta)
+	}
+	if _, err := store.Transcript(run.Ref, "branch-session", spec.WorkspaceRoot, 0, 0); err != nil {
+		t.Fatalf("a descendant lost read access: %v", err)
 	}
 }
 

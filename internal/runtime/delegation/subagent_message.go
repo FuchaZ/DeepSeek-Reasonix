@@ -184,6 +184,9 @@ func (s *SubagentStore) Steer(ref, parentSession, workspaceRoot, text string) er
 	meta, err := s.LoadMeta(ref)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if s.starting(ref) {
+				return ErrSubagentSettling
+			}
 			return ErrSubagentNotFound
 		}
 		return err

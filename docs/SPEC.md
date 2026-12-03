@@ -695,6 +695,9 @@ child reads it at its next tool call, framed as coming from the parent session
 rather than the user. A finished child is resumed in the background from its
 stored conversation under the same ref.
 
+Only the conversation that started a child may resume it; a descendant
+conversation can still read it. Resuming needs a background job manager.
+
 A resumed run keeps the child's original tool scope and read-only posture; a
 record written before the posture was stored recovers it from the plan-mode
 block on its first turn.
