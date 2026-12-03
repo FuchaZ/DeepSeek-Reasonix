@@ -72,6 +72,19 @@ func TestSupersededMarkersAreHistoricalAndDistinct(t *testing.T) {
 	}
 }
 
+// A stored turn written while planning opens with the marker the host put
+// there; a turn that merely mentions it later is not a planning record.
+func TestHasMarkerPrefixReadsOnlyAHostWrittenPrefix(t *testing.T) {
+	for _, marker := range append([]string{Marker}, Superseded...) {
+		if !HasMarkerPrefix(marker + "\n\nexplain this function") {
+			t.Errorf("a turn composed under a plan marker was not recognized: %.40s", marker)
+		}
+	}
+	if HasMarkerPrefix("please follow " + Marker) {
+		t.Error("a later mention of the marker was read as a planning turn")
+	}
+}
+
 // A refusal is built from what the caller proved, so each class of cause reaches
 // the model with the call, the cause identity and the way out.
 func TestRefusalMessageCarriesSubjectCauseAndExit(t *testing.T) {

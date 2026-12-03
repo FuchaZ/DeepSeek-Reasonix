@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -254,7 +255,7 @@ func TestResumeRestoresReadOnlyPosture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadMeta: %v", err)
 	}
-	if !meta.ReadOnly {
+	if meta.ReadOnly == nil || !*meta.ReadOnly {
 		t.Fatalf("stored run = %+v, want it marked read-only", meta)
 	}
 
@@ -277,9 +278,125 @@ func TestResumeRestoresReadOnlyPosture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadMeta after resume: %v", err)
 	}
-	if !meta.ReadOnly || slices.Contains(meta.ToolScope, "write_file") {
+	if meta.ReadOnly == nil || !*meta.ReadOnly || slices.Contains(meta.ToolScope, "write_file") {
 		t.Fatalf("resumed record = %+v, want the read-only posture preserved", meta)
 	}
+}
+
+// A record written before the posture was stored still resumes under the
+// read-only ceiling when the host's plan-mode block opens its first turn.
+func TestResumeRecoversALegacyRecordsReadOnlyPosture(t *testing.T) {
+	root := testenv.TempDir(t)
+	store := NewSubagentStore(testenv.TempDir(t))
+	prov := &captureProvider{}
+	runner := resumeRunner(t, store, root, prov)
+	ctx := agent.WithParentSession(context.Background(), "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, true)
+	out, err := runner.Run(ctx, RunSpec{
+		Title: "planner", Task: "first", Kind: "task", Name: "planner", ParentMessages: true,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	stripReadOnlyField(t, store, out.Ref)
+
+	jm := jobs.NewManager(event.Discard)
+	defer jm.CloseWithGrace(2 * time.Second)
+	msgTool := NewSubagentMessageTool(runner, store, root)
+	if _, err := msgTool.Execute(resumeMessageContext(jm), json.RawMessage(`{"ref":"`+out.Ref+`","text":"continue"}`)); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	waitForNoUnfinished(t, jm)
+	reqs := prov.snapshot()
+	if len(reqs) < 2 {
+		t.Fatalf("provider requests = %d, want the original and the resumed run", len(reqs))
+	}
+	resumed := requestToolSet(reqs[len(reqs)-1])
+	if !resumed["read_file"] || resumed["write_file"] {
+		t.Fatalf("resumed tools = %v, want the read-only ceiling", resumed)
+	}
+	if bash, ok := requestToolSchema(reqs[len(reqs)-1], "bash"); !ok || !strings.Contains(string(bash.Parameters), "Read-only shell command") {
+		t.Fatalf("resumed bash = %+v ok=%v, want the read-only wrapper", bash, ok)
+	}
+	meta, err := store.LoadMeta(out.Ref)
+	if err != nil {
+		t.Fatalf("LoadMeta after resume: %v", err)
+	}
+	if meta.ReadOnly == nil || !*meta.ReadOnly {
+		t.Fatalf("resumed record = %+v, want the recovered posture now stored", meta)
+	}
+}
+
+// The recovery is limited to what the transcript records: a legacy writer
+// record has no plan-mode block and stays writable.
+func TestResumeKeepsALegacyWriterRecordWritable(t *testing.T) {
+	root := testenv.TempDir(t)
+	store := NewSubagentStore(testenv.TempDir(t))
+	prov := &captureProvider{}
+	runner := resumeRunner(t, store, root, prov)
+	ctx := agent.WithParentSession(context.Background(), "parent-session")
+	ctx = agent.WithCallContext(ctx, "call-1", event.Discard, nil, false)
+	out, err := runner.Run(ctx, RunSpec{Title: "writer", Task: "first", Kind: "task", Name: "writer", ParentMessages: true})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	stripReadOnlyField(t, store, out.Ref)
+
+	jm := jobs.NewManager(event.Discard)
+	defer jm.CloseWithGrace(2 * time.Second)
+	msgTool := NewSubagentMessageTool(runner, store, root)
+	if _, err := msgTool.Execute(resumeMessageContext(jm), json.RawMessage(`{"ref":"`+out.Ref+`","text":"continue"}`)); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	waitForNoUnfinished(t, jm)
+	reqs := prov.snapshot()
+	if len(reqs) < 2 {
+		t.Fatalf("provider requests = %d, want the original and the resumed run", len(reqs))
+	}
+	resumed := requestToolSet(reqs[len(reqs)-1])
+	if !resumed["write_file"] || !resumed["bash"] {
+		t.Fatalf("resumed tools = %v, want the writer record to stay writable", resumed)
+	}
+	if bash, ok := requestToolSchema(reqs[len(reqs)-1], "bash"); !ok || strings.Contains(string(bash.Parameters), "Read-only shell command") {
+		t.Fatalf("resumed bash = %+v ok=%v, want the ordinary bash tool", bash, ok)
+	}
+	meta, err := store.LoadMeta(out.Ref)
+	if err != nil {
+		t.Fatalf("LoadMeta after resume: %v", err)
+	}
+	if meta.ReadOnly == nil || *meta.ReadOnly {
+		t.Fatalf("resumed record = %+v, want the posture now stored as writable", meta)
+	}
+}
+
+func stripReadOnlyField(t *testing.T, store *SubagentStore, ref string) {
+	t.Helper()
+	path := store.metaPath(ref)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read meta: %v", err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("decode meta: %v", err)
+	}
+	delete(raw, "readOnly")
+	data, err = json.Marshal(raw)
+	if err != nil {
+		t.Fatalf("encode meta: %v", err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write meta: %v", err)
+	}
+}
+
+func requestToolSchema(req provider.Request, name string) (provider.ToolSchema, bool) {
+	for _, schema := range req.Tools {
+		if schema.Name == name {
+			return schema, true
+		}
+	}
+	return provider.ToolSchema{}, false
 }
 
 // A resume that loses the per-ref lock is a retryable settling condition, not a

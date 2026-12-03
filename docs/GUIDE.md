@@ -2367,13 +2367,14 @@ The guidance is labelled as coming from the parent session, not from you.
 
 A finished child is resumed in the background from its stored conversation
 under the same ref, keeping its original tool scope and read-only posture; its
-new result arrives as a later turn.
+new result arrives as a later turn. A record written before the posture was
+stored recovers it from the plan-mode block on its first turn.
 `read_subagent_result` reads the latest answer.
 Mid-turn guidance you type reaches the **parent** turn at its next tool
 boundary, and a `wait` returns early when guidance is waiting so the parent is
 not held behind it. An explicit `run_in_background=false` call holds the turn
-only until guidance arrives; then its unfinished children move to the
-background.
+only until your guidance arrives; then its unfinished children move to the
+background. A host notice or another session's message does not end that hold.
 
 The interactive two-model Planner uses a dedicated construction path
 (`NewPlannerAgent`): it still blocks bash, file writers, and ordinary writers,

@@ -33,6 +33,47 @@ func TestSteerQueueGivesBackOnlyWhatItStillHolds(t *testing.T) {
 	}
 }
 
+// The user's own guidance is the only source that may reshape a tool's run: a
+// host notice or another session's message must not close the user wake.
+func TestInboxSeparatesTheUsersGuidanceFromTheHosts(t *testing.T) {
+	var q steerInbox
+	q.open()
+	anyWake, userWake := q.signal(), q.userSignal()
+	q.admit(steerEntry{source: sessionstore.SteerByHost, load: func() (string, []string, error) { return "context is tight", nil, nil }})
+	if !channelClosed(anyWake) {
+		t.Fatal("a host notice did not wake the general signal")
+	}
+	if channelClosed(userWake) {
+		t.Fatal("a host notice closed the user signal")
+	}
+
+	userWake = q.userSignal()
+	q.admit(steerEntry{load: func() (string, []string, error) { return "use plan B", nil, nil }})
+	if !channelClosed(userWake) {
+		t.Fatal("the user's own guidance did not close the user signal")
+	}
+}
+
+// Guidance already waiting when a tool starts is the user's, so the user wake
+// reports it closed rather than waiting for the next admission.
+func TestInboxReportsAUserSteerAlreadyQueued(t *testing.T) {
+	var q steerInbox
+	q.open()
+	q.admit(steerEntry{load: func() (string, []string, error) { return "use plan B", nil, nil }})
+	if !channelClosed(q.userSignal()) {
+		t.Fatal("a queued user steer was not reported to the tool starting after it")
+	}
+}
+
+func channelClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Guidance the host queued for itself carries no item id, and a cancel that
 // matched on anything else would reach it.
 func TestSteerQueueLeavesHostNoticesAlone(t *testing.T) {

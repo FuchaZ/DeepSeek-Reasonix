@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"reasonix/internal/contract/planmode"
+	"reasonix/internal/contract/provider"
 	"reasonix/internal/runtime/agent"
 	"reasonix/internal/state/sessionstore"
 	"reasonix/internal/tools/jobs"
@@ -113,10 +115,14 @@ func (t *SubagentMessageTool) resume(ctx context.Context, ref, text string) (str
 	if !ok {
 		return "", fmt.Errorf("subagent.resume_unavailable: resuming a sub-agent needs a background job manager")
 	}
+	readOnly := meta.ReadOnly != nil && *meta.ReadOnly
+	if meta.ReadOnly == nil {
+		readOnly = legacyReadOnly(t.store, ref)
+	}
 	handle, err := t.runner.Start(ctx, RunSpec{
 		Title: meta.Name, Task: text, Kind: meta.Kind, Name: meta.Name,
 		Model: meta.Model, Effort: meta.Effort, ResumeRef: ref,
-		Tools: meta.ToolScope, ReadOnly: meta.ReadOnly, HostGuidance: true,
+		Tools: meta.ToolScope, ReadOnly: readOnly, HostGuidance: true,
 		ParentMessages: meta.Kind == "task",
 	})
 	if err != nil {
@@ -130,6 +136,25 @@ func resumableStatus(status sessionstore.SubagentStatus) bool {
 	switch status {
 	case sessionstore.SubagentCompleted, sessionstore.SubagentCancelled, sessionstore.SubagentFailed:
 		return true
+	}
+	return false
+}
+
+// legacyReadOnly recovers the posture of a record written before ReadOnly was
+// stored. The plan-mode block the host prefixes to every planning turn is its
+// own record that the run was read-only; an unreadable or unmarked transcript
+// answers false and leaves the stored scope as the only ceiling.
+func legacyReadOnly(store *SubagentStore, ref string) bool {
+	sess, err := sessionstore.LoadSession(store.sessionPath(ref))
+	if err != nil {
+		return false
+	}
+	for _, m := range sess.Snapshot() {
+		if m.Role != provider.RoleUser {
+			continue
+		}
+		text := strings.TrimLeft(sessionstore.DropLeadingTransientBlocks(m.Content), " \t\r\n")
+		return planmode.HasMarkerPrefix(text)
 	}
 	return false
 }

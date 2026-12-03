@@ -61,8 +61,9 @@ type SubagentMeta struct {
 	SystemPromptHash string   `json:"systemPromptHash"`
 	ToolScope        []string `json:"toolScope"`
 	ToolSchemaHash   string   `json:"toolSchemaHash"`
-	// ReadOnly records that the run carried the strict read-only ceiling.
-	ReadOnly bool   `json:"readOnly,omitempty"`
+	// ReadOnly records that the run carried the strict read-only ceiling. Nil
+	// is a record written before the posture was stored.
+	ReadOnly *bool  `json:"readOnly,omitempty"`
 	Model    string `json:"model"`
 	Effort   string `json:"effort"`
 	// Capsule records what context this run was given; CapsuleHash is its

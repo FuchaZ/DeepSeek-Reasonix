@@ -670,9 +670,11 @@ with background jobs it starts each child under a session job by default and
 returns a ref plus a job id per child, so the child outlives the turn and its
 result opens a later turn.
 
-`run_in_background=false` holds the turn until every task finishes. If guidance
-arrives first, the unfinished children keep running as background jobs, the call
-returns their job ids, and the parent reads the guidance at its next request.
+`run_in_background=false` holds the turn until every task finishes. If the
+user's guidance arrives first, the unfinished children keep running as
+background jobs, the call returns their job ids, and the parent reads the
+guidance at its next request. A host notice or another session's message does
+not end the wait.
 
 A session without background jobs or a persisted parent session waits in the
 foreground when the flag is omitted; an explicit background request is refused.
@@ -693,7 +695,9 @@ child reads it at its next tool call, framed as coming from the parent session
 rather than the user. A finished child is resumed in the background from its
 stored conversation under the same ref.
 
-A resumed run keeps the child's original tool scope and read-only posture.
+A resumed run keeps the child's original tool scope and read-only posture; a
+record written before the posture was stored recovers it from the plan-mode
+block on its first turn.
 
 The relay tool is provider-visible when delegation is enabled; the other
 delegation tools stay behind `use_capability`.

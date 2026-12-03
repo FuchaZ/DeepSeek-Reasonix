@@ -44,6 +44,8 @@ type steerInbox struct {
 	// every waiter sees the next admission without polling. A waiter starting
 	// after an admission gets a closed channel from signal.
 	wake chan struct{}
+	// wakeUser is wake for guidance only the person sent.
+	wakeUser chan struct{}
 }
 
 // open admits guidance for the Run that is starting.
@@ -53,6 +55,7 @@ func (s *steerInbox) open() {
 	s.drainedQueue = false
 	s.running = true
 	s.wake = make(chan struct{})
+	s.wakeUser = make(chan struct{})
 }
 
 // admit queues guidance and reports whether intake was open. On false nothing
@@ -68,6 +71,10 @@ func (s *steerInbox) admit(e steerEntry) bool {
 	if s.wake != nil {
 		close(s.wake)
 		s.wake = make(chan struct{})
+	}
+	if e.source == sessionstore.SteerByUser && s.wakeUser != nil {
+		close(s.wakeUser)
+		s.wakeUser = make(chan struct{})
 	}
 	return true
 }
@@ -88,6 +95,26 @@ func (s *steerInbox) signal() <-chan struct{} {
 		s.wake = make(chan struct{})
 	}
 	return s.wake
+}
+
+// userSignal is signal restricted to guidance the person sent. A tool that
+// reshapes its own run on guidance selects on this channel, so the runtime's
+// own notices and another session's message do not stand in for the user. The
+// caller does not own the channel.
+func (s *steerInbox) userSignal() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.queue {
+		if e.source == sessionstore.SteerByUser {
+			closed := make(chan struct{})
+			close(closed)
+			return closed
+		}
+	}
+	if s.wakeUser == nil {
+		s.wakeUser = make(chan struct{})
+	}
+	return s.wakeUser
 }
 
 // take removes the next entry. Loading its body is the caller's, so no inbox
@@ -170,6 +197,10 @@ func (s *steerInbox) close() []steerEntry {
 	if s.wake != nil {
 		close(s.wake)
 		s.wake = nil
+	}
+	if s.wakeUser != nil {
+		close(s.wakeUser)
+		s.wakeUser = nil
 	}
 	return pending
 }
