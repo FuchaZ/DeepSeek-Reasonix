@@ -68,6 +68,10 @@ type Hub struct {
 	gcCtx     context.Context
 	// titles reads each project's cached session titles for the sidebar tree.
 	titles map[string]*titleCache
+	// subagentRows caches each project's sub-agent rows between tree reads; the
+	// stamp covers every metadata sidecar, so a status change is seen without
+	// opening all of them again.
+	subagentRows map[string]*subagentTreeSource
 	// orphanLogged remembers the panes already reported, so a tree read that keeps
 	// failing the same match writes one line, not one per read.
 	orphanLogged sync.Map

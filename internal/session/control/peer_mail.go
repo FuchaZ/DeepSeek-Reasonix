@@ -103,6 +103,10 @@ func sessionPeerKey(path string) string {
 	return "s-" + hex.EncodeToString(sum[:8])
 }
 
+// PeerKeyForSessionPath is the address a session is filed under, so a host
+// holding an opener key can find the session it names without a live controller.
+func PeerKeyForSessionPath(path string) string { return sessionPeerKey(path) }
+
 func newPeerMail(opts PeersOptions) *peerMail {
 	p := &peerMail{link: opts.Link, tools: opts.Tools, dispatch: opts.Dispatch, held: map[string]peermail.Message{}, resolving: map[string]bool{}, rejected: map[string]bool{}}
 	if strings.TrimSpace(opts.Dir) == "" {

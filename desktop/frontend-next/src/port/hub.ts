@@ -5,6 +5,8 @@ import type { CloudShareOffer, DeviceSelf, PhoneAction, PhoneList, ShareOffer, S
 import { readableShareStatus } from "./share";
 import { SsePort } from "./sse";
 import { host } from "./host";
+import type { SubagentRun } from "./subagent";
+import type { ArchiveBatch } from "./session";
 
 // How often a client waiting on a dial looks for the question it might be
 // stopped by. A person answers this one, so half a second is not the cost —
@@ -70,6 +72,9 @@ export interface TreeSession {
   // This conversation as it stood before each edit, regenerate or rewind cut
   // it, newest first. Each opens as a whole conversation.
   versions?: TreeSession[];
+  // Read-only sub-agent runs, and the listed conversation that dispatched this one.
+  subagents?: SubagentRun[];
+  dispatchedFrom?: string;
 }
 
 export type LegacySkipReason = "too_large" | "unreadable_format" | "schema_unsupported" | "permission" | "corrupt" | "copy_failed" | "no_project";
@@ -257,9 +262,12 @@ export interface HubPort extends SharePort {
   /** Drop a project before another remembered one, or at the end when `before` is empty. */
   placeWorkspace(path: string, before: string): Promise<void>;
   removeSession(path: string): Promise<void>;
+  /** Erases every listed conversation in one request; a held one refuses the batch. */
+  removeSessions(paths: string[]): Promise<void>;
   /** The conversation moves into the named project; originalRemoved is false when the copy arrived but the original could not be taken away. */
   moveSessionTo(path: string, target: string): Promise<{ path: string; originalRemoved: boolean }>;
   archiveSession(path: string, archived: boolean, host?: string): Promise<void>;
+  archiveSessions(paths: string[], archived: boolean): Promise<ArchiveBatch>;
   // Tells the kernel which conversations automatic archiving must leave alone.
   pinSession(path: string, pinned: boolean, host?: string): Promise<void>;
   // Clears one saved conversation's unread mark without opening it; a remote host
@@ -486,8 +494,16 @@ export class SseHub implements HubPort {
     await this.post<void>("/tree/sessions/remove", { path });
   }
 
+  removeSessions(paths: string[]) {
+    return this.post<void>("/tree/sessions/remove-many", { paths });
+  }
+
   async archiveSession(path: string, archived: boolean, host?: string) {
     await this.post<void>(host ? `/remotes/${encodeURIComponent(host)}/sessions/archive` : "/tree/sessions/archive", { path, archived });
+  }
+
+  archiveSessions(paths: string[], archived: boolean) {
+    return this.post<ArchiveBatch>("/tree/sessions/archive-many", { paths, archived });
   }
 
   async pinSession(path: string, pinned: boolean, host?: string) {

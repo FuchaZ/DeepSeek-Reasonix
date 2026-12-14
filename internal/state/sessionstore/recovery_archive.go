@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -25,7 +24,30 @@ func SetSessionLineageArchived(sessionPath string, archived bool, except ...stri
 	if len(paths) == 1 {
 		return SetSessionArchived(paths[0], archived)
 	}
-	return setSessionPathsArchivedWith(paths, archived, saveBranchMeta)
+	return setSessionPathsArchivedWith(paths, archived, saveArchivedMeta)
+}
+
+// SetSessionsLineageArchived is SetSessionLineageArchived for a batch. Paths in
+// one directory share a single listing, so archiving N conversations costs one
+// folder scan instead of N.
+func SetSessionsLineageArchived(sessionPaths []string, archived bool, except ...string) error {
+	paths, err := RecoveryLineagePathsMany(sessionPaths, except...)
+	if err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	return setSessionPathsArchivedWith(paths, archived, saveArchivedMeta)
+}
+
+// SetSessionPathsArchived changes the catalog state of an already-resolved set
+// of conversations in one transaction.
+func SetSessionPathsArchived(paths []string, archived bool) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	return setSessionPathsArchivedWith(paths, archived, saveArchivedMeta)
 }
 
 // RecoveryLineagePaths lists sessionPath together with the recovery copies of
@@ -35,7 +57,105 @@ func RecoveryLineagePaths(sessionPath string, except ...string) ([]string, error
 	return recoveryArchiveLineage(sessionPath, except)
 }
 
-type branchMetaSaveFunc func(string, BranchMeta, bool) error
+// RecoveryLineagePathsMany is the union of every path's recovery lineage. A
+// directory is listed once however many of the requested paths it holds.
+func RecoveryLineagePathsMany(sessionPaths []string, except ...string) ([]string, error) {
+	lineages, err := RecoveryLineagesFor(sessionPaths, except...)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, paths := range lineages {
+		for _, path := range paths {
+			canonical := CanonicalSessionPath(path)
+			if canonical != "" {
+				if seen[canonical] {
+					continue
+				}
+				seen[canonical] = true
+			}
+			out = append(out, path)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// RecoveryLineagesFor answers each requested path's lineage, sharing one
+// directory listing across the paths in it. A path in except answers with an
+// empty lineage.
+func RecoveryLineagesFor(sessionPaths []string, except ...string) (map[string][]string, error) {
+	excluded := exclusionSet(except)
+	byDir := map[string][]string{}
+	out := make(map[string][]string, len(sessionPaths))
+	for _, raw := range sessionPaths {
+		abs, err := filepath.Abs(strings.TrimSpace(raw))
+		if err != nil {
+			return nil, err
+		}
+		if excluded[CanonicalSessionPath(abs)] {
+			out[abs] = nil
+			continue
+		}
+		dir := filepath.Dir(abs)
+		byDir[dir] = append(byDir[dir], abs)
+	}
+	for dir, targets := range byDir {
+		listed, err := ListSessionOrder(dir)
+		if err != nil {
+			return nil, err
+		}
+		if err := unreadableSidecarErr(listed); err != nil {
+			return nil, fmt.Errorf("list recovery lineage for %s: %w", filepath.Base(dir), err)
+		}
+		byID := make(map[string]SessionOrderInfo, len(listed))
+		for _, info := range listed {
+			byID[BranchID(info.Path)] = info
+		}
+		for _, abs := range targets {
+			info, ok := byID[BranchID(abs)]
+			if !ok {
+				out[abs] = []string{abs}
+				continue
+			}
+			root := recoveryArchiveRoot(info, byID)
+			paths := []string{abs}
+			for _, sibling := range listed {
+				if sibling.Path == abs || !sibling.Recovered || recoveryArchiveRoot(sibling, byID) != root ||
+					excluded[CanonicalSessionPath(sibling.Path)] {
+					continue
+				}
+				paths = append(paths, sibling.Path)
+			}
+			slices.Sort(paths)
+			out[abs] = paths
+		}
+	}
+	return out, nil
+}
+
+func exclusionSet(paths []string) map[string]bool {
+	out := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		if canonical := CanonicalSessionPath(path); canonical != "" {
+			out[canonical] = true
+		}
+	}
+	return out
+}
+
+// branchMetaSaveFunc writes one archived-state change. persisted is the meta
+// the caller already read, so the production writer does not open the sidecar
+// a second time; nil asks it to read what is there.
+type branchMetaSaveFunc func(path string, meta BranchMeta, touchUpdated bool, persisted *BranchMeta) error
+
+func saveArchivedMeta(path string, meta BranchMeta, touchUpdated bool, persisted *BranchMeta) error {
+	if persisted != nil {
+		return saveBranchMetaAfter(path, meta, touchUpdated, persisted)
+	}
+	return saveBranchMeta(path, meta, touchUpdated)
+}
 
 type archivedMetaSnapshot struct {
 	path    string
@@ -92,7 +212,7 @@ func setSessionPathsArchivedWith(paths []string, archived bool, save branchMetaS
 		next := snapshot.meta
 		next.Archived = archived
 		written = append(written, snapshot)
-		if err := save(snapshot.path, next, false); err != nil {
+		if err := save(snapshot.path, next, false, &snapshot.meta); err != nil {
 			rollbackErr := rollbackArchivedMetaSnapshots(written, save)
 			return errors.Join(fmt.Errorf("archive session lineage: %w", err), rollbackErr)
 		}
@@ -109,7 +229,7 @@ func rollbackArchivedMetaSnapshots(snapshots []archivedMetaSnapshot, save branch
 			}
 			continue
 		}
-		if err := save(snapshot.path, snapshot.meta, false); err != nil {
+		if err := save(snapshot.path, snapshot.meta, false, nil); err != nil {
 			errs = append(errs, fmt.Errorf("restore sidecar for %s: %w", snapshot.path, err))
 		}
 	}
@@ -121,12 +241,7 @@ func recoveryArchiveLineage(sessionPath string, except []string) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	excluded := make(map[string]bool, len(except))
-	for _, path := range except {
-		if canonical := CanonicalSessionPath(path); canonical != "" {
-			excluded[canonical] = true
-		}
-	}
+	excluded := exclusionSet(except)
 	if excluded[CanonicalSessionPath(abs)] {
 		return nil, nil
 	}
@@ -153,7 +268,7 @@ func recoveryArchiveLineage(sessionPath string, except []string) ([]string, erro
 		}
 		paths = append(paths, info.Path)
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	return paths, nil
 }
 

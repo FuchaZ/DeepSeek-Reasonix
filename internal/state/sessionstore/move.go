@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"reasonix/internal/contract/agentcomposition"
@@ -83,11 +84,24 @@ func AdoptConversation(dir string, in AdoptInput) (string, error) {
 // MoveSession re-homes a conversation into another project's session folder. It
 // writes a new session from the messages and the person's own labels (title,
 // pin, archive) and carries none of what the old project allowed, so the
-// target's own trust and write roots decide everything from then on. The
-// original goes only after the copy reads back identical.
-func MoveSession(src, dstDir, dstRoot string) (string, error) {
+// target's own trust decides from then on. Its sub-agent runs move with it;
+// the original goes only after the copy reads back identical.
+func MoveSession(src, srcSessionDir, dstDir, dstRoot string) (string, error) {
 	if sameDir(filepath.Dir(src), dstDir) {
 		return "", ErrSameFolder
+	}
+	if strings.TrimSpace(srcSessionDir) == "" {
+		srcSessionDir = filepath.Dir(src)
+	}
+	srcParent := BranchID(src)
+	subagents, err := ListSubagentsByParent(srcSessionDir, srcParent)
+	if err != nil {
+		return "", err
+	}
+	for _, artifact := range subagents {
+		if artifact.Meta.Status == SubagentRunning {
+			return "", ErrSubagentsRunning
+		}
 	}
 	guard, err := TryAcquireSessionRemovalGuard(src)
 	if err != nil {
@@ -135,7 +149,13 @@ func MoveSession(src, dstDir, dstRoot string) (string, error) {
 		_ = store.RemoveSessionArtifacts(dst)
 		return "", ErrMoveNotVerified
 	}
+	if err := moveSubagentsToParent(srcSessionDir, dstDir, srcParent, BranchID(dst)); err != nil {
+		guard.Release()
+		_ = store.RemoveSessionArtifacts(dst)
+		return "", err
+	}
 	if err := removeWholeSession(src); err != nil {
+		_ = moveSubagentsToParent(dstDir, srcSessionDir, BranchID(dst), srcParent)
 		guard.Release()
 		return dst, errors.Join(ErrSourceNotRemoved, err)
 	}

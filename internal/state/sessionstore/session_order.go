@@ -128,6 +128,7 @@ func orderInfoOf(full string, e fs.DirEntry) (SessionOrderInfo, bool) {
 	row.CustomTitle = meta.CustomTitle
 	row.Archived = meta.Archived
 	row.Pinned = meta.Pinned
+	row.AutoArchivedAt = meta.AutoArchivedAt
 	row.ManualRank = meta.ManualRank
 	row.Unread = meta.Unread()
 	row.ViewedAt = meta.ViewedAt
@@ -136,6 +137,9 @@ func orderInfoOf(full string, e fs.DirEntry) (SessionOrderInfo, bool) {
 	row.RecoveryDigest = meta.RecoveryDigest
 	row.ParentID = meta.ParentID
 	row.RecoveryRootID = meta.RecoveryRootID
+	row.DispatchDepth = meta.DispatchDepth
+	row.DispatchOpener = meta.DispatchOpener
+	row.DispatchOpenerPath = meta.DispatchOpenerPath
 	row.Turns = meta.Turns
 	row.Preview = meta.Preview
 	row.SchemaVersion = meta.SchemaVersion

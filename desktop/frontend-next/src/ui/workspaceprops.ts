@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { HubPort, RuntimeView, TreeWorkspace } from "../port/hub";
+import type { SubagentRun } from "../port/subagent";
 import type { Adder } from "./addws";
 import type { SessionScope } from "./sessionScope";
 import type { TreePaging, TreeView } from "./treewindow";
@@ -32,6 +33,8 @@ export interface WorkspacesProps {
   // before the kernel answers; the owner clears it on failure.
   opening?: string;
   onOpen: (req: { root?: string; sessionPath?: string }) => Promise<void>;
+  // Opens a conversation's sub-agent run in that conversation's pane.
+  onOpenSubagent?: (parent: string, run: SubagentRun) => void;
   onFocus: (id: string) => void;
   onClose: (ids: string[]) => Promise<void>;
   // Which of these panes are mid-turn. A callback rather than a prop: run state
@@ -46,6 +49,7 @@ export interface WorkspacesProps {
   onPause?: (runtimeId: string) => void;
   onBranch?: (runtimeId: string, name: string) => Promise<void>;
   onArchive?: (path: string, archived: boolean, runtimeId?: string) => Promise<void>;
+  onArchiveMany?: (paths: string[], archived: boolean, runtimeIds: string[]) => Promise<string[]>;
   onRename: (path: string, title: string, mode?: "inline" | "dialog") => void;
   onError: (e: unknown) => void;
   // 打开项目这个动作归 App —— 首启那条横幅按的是同一个它。

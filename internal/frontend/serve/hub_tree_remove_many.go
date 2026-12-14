@@ -61,16 +61,21 @@ func (h *Hub) removeSessions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Expand each lead to include recovery copies it covers, deduplicated across
-	// the whole batch, then guard every transcript before erasing any.
+	// the whole batch, then guard every transcript before erasing any. One
+	// listing answers every lead in a directory, so the batch pays it once.
 	erase := make(map[string]string) // path -> dir
+	leadsByPath := make([]string, 0, len(leads))
+	for _, lead := range leads {
+		leadsByPath = append(leadsByPath, lead.path)
+	}
+	lineages, err := sessionstore.RecoveryLineagesFor(leadsByPath, excluded...)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	for _, lead := range leads {
 		paths := []string{lead.path}
-		sibs, err := sessionstore.RecoveryLineagePaths(lead.path, excluded...)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		for _, p := range sibs {
+		for _, p := range lineages[lead.path] {
 			if p != lead.path && sessionstore.RecoveryBranchCoveredByParent(p, lead.dir) {
 				paths = append(paths, p)
 			}

@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import logoWordmark from "../assets/logo-wordmark.svg";
 import type { ApprovalMode } from "../port/port";
 import type { HubPort, RuntimeView, TreeWorkspace } from "../port/hub";
+import type { SubagentRun } from "../port/subagent";
 import type { RemoteHost } from "../port/remote";
 import type { Adder } from "./addws";
 import { ContentMatches } from "./ContentMatches";
@@ -66,6 +67,7 @@ interface Props {
   adder: Adder;
   opening?: string;
   onOpen: (req: { root?: string; sessionPath?: string }) => Promise<void>;
+  onOpenSubagent?: (parent: string, run: SubagentRun) => void;
   onNew?: () => Promise<void>;
   onOpenRemote: (host: string, workspace?: string, sessionPath?: string) => Promise<void>;
   onFocusPane: (id: string) => void;
@@ -73,6 +75,7 @@ interface Props {
   onPause: (runtimeId: string) => void;
   onBranch?: (runtimeId: string, name: string) => Promise<void>;
   onArchive: (path: string, archived: boolean, runtimeId?: string) => Promise<void>;
+  onArchiveMany?: (paths: string[], archived: boolean, runtimeIds: string[]) => Promise<string[]>;
   onRename: (path: string, title: string, mode?: "inline" | "dialog") => void;
   onCollapse: () => void;
   wallet: string;
@@ -121,6 +124,7 @@ export function Sidebar({
   adder,
   opening,
   onOpen,
+  onOpenSubagent,
   onNew,
   onOpenRemote,
   onFocusPane,
@@ -128,6 +132,7 @@ export function Sidebar({
   onPause,
   onBranch,
   onArchive,
+  onArchiveMany,
   onRename,
   onCollapse,
   wallet,
@@ -348,6 +353,7 @@ export function Sidebar({
         hasOtherRows={hasOtherRows}
         opening={opening}
         onOpen={onOpen}
+        onOpenSubagent={onOpenSubagent}
         onFocus={onFocusPane}
         onClose={onClosePanes}
         liveIds={liveIds}
@@ -359,6 +365,7 @@ export function Sidebar({
         onPause={pauseSession}
         onBranch={onBranch}
         onArchive={onArchive}
+        onArchiveMany={onArchiveMany}
         onRename={onRename}
         onError={onError}
         adder={workspacesAdder}

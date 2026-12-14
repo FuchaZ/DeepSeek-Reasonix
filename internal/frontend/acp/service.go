@@ -1458,7 +1458,7 @@ func deleteSessionFiles(sessionPath string) error {
 			return err
 		}
 	}
-	if err := delegation.DeleteSubagentsByParent(filepath.Dir(sessionPath), sessionstore.BranchID(sessionPath)); err != nil {
+	if err := delegation.DeleteSubagentsByParent(sessionstore.SubagentSessionDir(filepath.Dir(sessionPath)), sessionstore.BranchID(sessionPath)); err != nil {
 		return err
 	}
 	if err := jobs.RemoveArtifacts(sessionPath); err != nil {

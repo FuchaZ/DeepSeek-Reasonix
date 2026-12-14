@@ -139,7 +139,7 @@ export function useOpenPane({ hub, runtimes, panePorts, active, reportsRef, runs
   const openPane = useCallback(
     async (req: { root?: string; sessionPath?: string; agentComposition?: string }) => {
       const wanted = req.sessionPath ?? "";
-      if (wanted && sw.opening(wanted)) return;
+      if (wanted && sw.opening(wanted)) return undefined;
       const ticket = sw.begin(wanted);
       try {
         let flight = wanted ? flights.current.get(wanted) : undefined;
@@ -157,13 +157,17 @@ export function useOpenPane({ hub, runtimes, panePorts, active, reportsRef, runs
           setActive(placed.id);
           sw.landed(ticket);
         }
-        if (!placed.changed) return sw.end(ticket);
+        if (!placed.changed) {
+          sw.end(ticket);
+          return placed;
+        }
+        void reloadPanes().finally(() => sw.end(ticket));
+        return placed;
       } catch (e) {
         sw.end(ticket);
-        if (wanted && e instanceof HttpError && e.reason?.code === "session.replay_limit" && offerTail(req)) return;
+        if (wanted && e instanceof HttpError && e.reason?.code === "session.replay_limit" && offerTail(req)) return undefined;
         throw e;
       }
-      void reloadPanes().finally(() => sw.end(ticket));
     },
     [placePane, setActive, reloadPanes, sw.opening, sw.begin, sw.current, sw.landed, sw.end],
   );

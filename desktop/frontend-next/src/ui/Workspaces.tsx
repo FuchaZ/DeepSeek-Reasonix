@@ -41,6 +41,8 @@ import { PeerThreadMark } from "./peerthreads";
 import { NO_PAGING, atCap, answers, unloaded } from "./treewindow";
 import type { WorkspacesProps } from "./workspaceprops";
 import { SessionBatch, useSelectedRows } from "./SessionBatch";
+import { SessionSubagents, SubagentToggle } from "./SessionSubagents";
+import { nestedSessions } from "./sessionTree";
 import { ProjectsHeader } from "./ProjectsHeader";
 import { WorkspaceGroupHead, type GroupDragProps } from "./WorkspaceGroupHeaders";
 import { workspaceGroups, groupFold, togglePath } from "./workspaceGroups";
@@ -51,7 +53,7 @@ import { SessionArchiveAction, SessionMoreAction, SessionPinAction } from "./Ses
 import { useSessionMutation, type SessionMutation } from "./useSessionMutation";
 import { allFolded, GROUP_DRAG_KIND, parentOf, projectFoldRoots, rowLabel, SESSION_DRAG_KIND } from "./workspaceTree";
 
-function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active, folded, reload, retry, paging = NO_PAGING, previewLimit = Infinity, onFold, onFoldAll, opening = "", onOpen, onFocus, onClose, liveIds, listedIds = liveIds, runs, scope = "all", pinned = new Set(), onPin = () => {}, onPause = () => {}, onBranch, onArchive = async () => {}, onRename, onError, adder, children, hasOtherRows }: WorkspacesProps) {
+function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active, folded, reload, retry, paging = NO_PAGING, previewLimit = Infinity, onFold, onFoldAll, opening = "", onOpen, onOpenSubagent, onFocus, onClose, liveIds, listedIds = liveIds, runs, scope = "all", pinned = new Set(), onPin = () => {}, onPause = () => {}, onBranch, onArchive = async () => {}, onArchiveMany = async () => [], onRename, onError, adder, children, hasOtherRows }: WorkspacesProps) {
   const [busy, setBusy] = useState("");
   const [confirm, setConfirm] = useState("");
   // The project whose folder an open just found gone: the question is asked about it, not about a removal chosen from the menu.
@@ -696,7 +698,8 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                           </button>
                           <button role="menuitem" data-action="workspace.archive-sessions" disabled={visible.length === 0}
                             onClick={() => {
-                              for (const row of visibleSessions(ws)) { if (!row.runtimeId) void onArchive(row.path, true); }
+                              const rows = visibleSessions(ws).filter((row) => !row.runtimeId);
+                              if (rows.length > 0) void onArchiveMany(rows.map((row) => row.path), true, []).catch(onError);
                               dismissMenu();
                             }}>
                             <StudioIcon name="archive" /><span>{t("session.archive_project_sessions")}</span>
@@ -730,11 +733,10 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                   </div>
                 ))}
 
-                {/* 子项自己成一块，才能拿到那条层级引导线。缩进单独说不清楚层级：
-                    两级差 18px，扫一眼只读得出“有点错位”。 */}
+                {/* A child block carries the hierarchy guide line; indentation alone reads as misalignment. */}
                 {hasChildren && (
                   <Fold open={!shut} className="kids">
-                {visible.map((session) => sessionRow(session, ws))}
+                {nestedSessions(visible).map(({ session, child }) => sessionRow(session, ws, undefined, child))}
 
                 <ListingProgress workspace={ws} searching={searching} onRetry={retry} />
                 {pagedScope && (hidden > 0 || unloaded(ws, loadedRows(ws.root)) > 0) && (
@@ -780,7 +782,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
   // One conversation row, shared by the folder tree and the flat time
   // reading alike: the flat timeline adds the line naming what the
   // conversation belongs to — a project's name, or 任务 for the window's own.
-  const sessionRow = (session: TreeSession, ws: TreeWorkspace, subtitle?: string) => {
+  const sessionRow = (session: TreeSession, ws: TreeWorkspace, subtitle?: string, child = false) => {
 
                     const on = opening ? session.path === opening : session.runtimeId === active;
                     const run = session.runtimeId ? runs[session.runtimeId]?.run : undefined;
@@ -817,10 +819,10 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                         aria-haspopup="menu"
                         data-action-keydown={selection ? ["session.selection"] : ["session.open", "session.delete", "session.menu", "session.move"]}
                         data-target={session.path}
-                        className="sessrow sessrow-context ds-row"
+                        className={child ? "sessrow sesschild sessrow-context ds-row" : "sessrow sessrow-context ds-row"}
                         data-sub={subtitle ? "" : undefined}
                         role="treeitem"
-                        aria-level={2}
+                        aria-level={child ? 3 : 2}
                         aria-label={rowLabel(session)}
                         onMouseEnter={hoverable ? (ev) => hoverIn(ws, session, ev) : undefined}
                         onMouseLeave={hoverable ? hoverOut : undefined}
@@ -833,7 +835,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                         data-busy={opening === session.path || mutations.pending.has(session.path) ? "" : undefined}
                         data-drop={sessDrag?.over?.path === session.path ? sessDrag.over.edge : undefined}
                         data-dragging={sessDrag?.from === session.path ? "" : undefined}
-                        draggable={subtitle || selection || !!needle ? undefined : true}
+                        draggable={subtitle || child || selection || !!needle ? undefined : true}
                         onClick={(ev) => { if (selection) toggleSelection(session.path); else if (ev.detail < 2 && mutations.pending.get(session.path) !== "archive") void pick(ws, session); }}
                         data-action-dblclick={selection ? undefined : "session.rename"}
                         onDoubleClick={(ev) => {
@@ -908,7 +910,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                           }
                           if (ev.key === "ContextMenu" || ev.shiftKey && ev.key === "F10") {
                             ev.preventDefault(); ev.stopPropagation(); openRowMenu(session.path, ev.currentTarget);
-                          } else if (ev.altKey && (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
+                          } else if (!child && ev.altKey && (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
                             ev.preventDefault(); ev.stopPropagation();
                             const direction = ev.key === "ArrowUp" ? -1 : 1;
                             if (direction === -1 ? order.canMove(ws, session).up : order.canMove(ws, session).down) void order.move(session, direction);
@@ -926,6 +928,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                           data-action-click="session.selection" data-action-change="session.selection" data-target={session.path} checked={selection.has(session.path)}
                           onClick={(ev) => ev.stopPropagation()} onChange={() => toggleSelection(session.path)} />}
                         <LeadDot unread={session.unread && run !== "running" && run !== "halt"} />
+                        {!subtitle && !selection && <SubagentToggle session={session} />}
                         {editing === session.path ? (
                           <input className="sessedit" aria-label={t("common.rename_this_session")} placeholder={t("common.chat_title")} autoFocus
                             defaultValue={session.title || session.name}
@@ -994,6 +997,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                           />
                         )}
                       </div>
+                      {!subtitle && <SessionSubagents session={session} hidden={!!selection} onOpen={onOpenSubagent} level={child ? 4 : 3} />}
                       {open &&
                         kept.map(({ s: copy, version }) =>
                           confirm === copy.path ? (
@@ -1014,7 +1018,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                               key={copy.path}
                               className="sessrow sesscopy ds-row"
                               role="treeitem"
-                              aria-level={3}
+                              aria-level={child ? 4 : 3}
                               aria-selected={opening === copy.path}
                               data-on={opening === copy.path ? "" : undefined}
                               data-busy={opening === copy.path ? "" : undefined}
@@ -1119,7 +1123,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
           target?.focus();
         }}
         onBusy={(pending) => { setBusy(pending ? "batch" : ""); if (pending) { setSessionMenu(""); setEditing(""); setConfirm(""); } }}
-        onClose={onClose} onArchive={onArchive} autoRoot={tree.find((w) => w.auto)?.root}
+        onClose={onClose} onArchiveMany={onArchiveMany} autoRoot={tree.find((w) => w.auto)?.root}
         liveIds={liveIds} reload={reload} onError={onError} />
     </>
   );

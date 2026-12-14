@@ -423,3 +423,10 @@ export interface ColdStartUsage {
   cacheMiss: number;
   cacheUnknown?: number;
 }
+
+/** The outcome of one archive batch: the paths it moved, and the ones it could
+ *  not, each with the code the kernel used. */
+export interface ArchiveBatch {
+  archived: string[];
+  failed?: { path: string; code: string }[];
+}

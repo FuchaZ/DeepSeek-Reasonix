@@ -257,7 +257,7 @@ func (h *Hub) openDispatchSession(ctx context.Context, from *Runtime, sender *co
 	path := sessionstore.NewSessionPath(SessionDirFor(root), "dispatch")
 	ctrl.SetFreshSessionPath(path)
 	if err := sessionstore.UpdateBranchMeta(path, false, func(m *sessionstore.BranchMeta) error {
-		m.DispatchDepth, m.DispatchOpener = depth, opener
+		m.DispatchDepth, m.DispatchOpener, m.DispatchOpenerPath = depth, opener, sender.SessionPath()
 		return nil
 	}); err != nil {
 		slog.Warn("dispatch: could not record the session's dispatch depth", "err", err)

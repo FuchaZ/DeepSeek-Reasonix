@@ -389,8 +389,8 @@ func TestADispatchedSessionRecordsItsDepthForAReopen(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("child meta: ok=%v err=%v", ok, err)
 	}
-	if meta.DispatchDepth != 1 || meta.DispatchOpener != sender.PeerKey() {
-		t.Fatalf("meta depth/opener = %d/%q, want 1/%q", meta.DispatchDepth, meta.DispatchOpener, sender.PeerKey())
+	if meta.DispatchDepth != 1 || meta.DispatchOpener != sender.PeerKey() || meta.DispatchOpenerPath != sender.SessionPath() {
+		t.Fatalf("meta depth/opener/path = %d/%q/%q, want 1/%q/%q", meta.DispatchDepth, meta.DispatchOpener, meta.DispatchOpenerPath, sender.PeerKey(), sender.SessionPath())
 	}
 }
 

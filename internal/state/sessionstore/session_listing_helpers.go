@@ -26,6 +26,8 @@ type SessionInfo struct {
 	CustomTitle    string
 	Archived       bool
 	Pinned         bool
+	// AutoArchivedAt is the automatic sweep's stamp; zero for a person archive or an active row.
+	AutoArchivedAt time.Time
 	ManualRank     float64
 	Unread         bool
 	ViewedAt       time.Time
@@ -34,6 +36,10 @@ type SessionInfo struct {
 	RecoveryDigest string
 	ParentID       string
 	RecoveryRootID string
+	// DispatchDepth, DispatchOpener and its path are the dispatch lineage; zero/empty for one the person opened.
+	DispatchDepth      int
+	DispatchOpener     string
+	DispatchOpenerPath string
 }
 
 // SessionOrderInfo is the lightweight sidecar/mtime ordering record shared by
@@ -51,6 +57,8 @@ type SessionOrderInfo struct {
 	CustomTitle    string
 	Archived       bool
 	Pinned         bool
+	// AutoArchivedAt is the automatic sweep's stamp; zero for a person archive or an active row.
+	AutoArchivedAt time.Time
 	ManualRank     float64
 	Unread         bool
 	ViewedAt       time.Time
@@ -59,6 +67,10 @@ type SessionOrderInfo struct {
 	RecoveryDigest string
 	ParentID       string
 	RecoveryRootID string
+	// DispatchDepth, DispatchOpener and its path are the dispatch lineage; zero/empty for one the person opened.
+	DispatchDepth      int
+	DispatchOpener     string
+	DispatchOpenerPath string
 	// Turns and Preview are the cached listing fields from the sidecar; SchemaVersion
 	// >= BranchMetaCountsVersion means they were recorded from content and can
 	// be trusted (even Turns == 0). ListSessions uses them to skip the whole-file decode.
@@ -74,28 +86,32 @@ type SessionOrderInfo struct {
 
 func sessionInfoFromOrder(session SessionOrderInfo, preview string, turns int, countsKnown bool) SessionInfo {
 	return SessionInfo{
-		Path:           session.Path,
-		CreatedAt:      session.CreatedAt,
-		LastActivityAt: session.LastActivityAt,
-		ModTime:        session.ModTime,
-		Preview:        preview,
-		Turns:          turns,
-		CountsKnown:    countsKnown,
-		Scope:          session.Scope,
-		WorkspaceRoot:  session.WorkspaceRoot,
-		TopicID:        session.TopicID,
-		TopicTitle:     session.TopicTitle,
-		CustomTitle:    session.CustomTitle,
-		Archived:       session.Archived,
-		Pinned:         session.Pinned,
-		ManualRank:     session.ManualRank,
-		Unread:         session.Unread,
-		ViewedAt:       session.ViewedAt,
-		Recovered:      session.Recovered,
-		RecoveryReason: session.RecoveryReason,
-		RecoveryDigest: session.RecoveryDigest,
-		ParentID:       session.ParentID,
-		RecoveryRootID: session.RecoveryRootID,
+		Path:               session.Path,
+		CreatedAt:          session.CreatedAt,
+		LastActivityAt:     session.LastActivityAt,
+		ModTime:            session.ModTime,
+		Preview:            preview,
+		Turns:              turns,
+		CountsKnown:        countsKnown,
+		Scope:              session.Scope,
+		WorkspaceRoot:      session.WorkspaceRoot,
+		TopicID:            session.TopicID,
+		TopicTitle:         session.TopicTitle,
+		CustomTitle:        session.CustomTitle,
+		Archived:           session.Archived,
+		Pinned:             session.Pinned,
+		AutoArchivedAt:     session.AutoArchivedAt,
+		ManualRank:         session.ManualRank,
+		Unread:             session.Unread,
+		ViewedAt:           session.ViewedAt,
+		Recovered:          session.Recovered,
+		RecoveryReason:     session.RecoveryReason,
+		RecoveryDigest:     session.RecoveryDigest,
+		ParentID:           session.ParentID,
+		RecoveryRootID:     session.RecoveryRootID,
+		DispatchDepth:      session.DispatchDepth,
+		DispatchOpener:     session.DispatchOpener,
+		DispatchOpenerPath: session.DispatchOpenerPath,
 	}
 }
 

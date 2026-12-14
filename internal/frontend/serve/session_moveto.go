@@ -47,9 +47,16 @@ func (h *Hub) moveSessionTo(w http.ResponseWriter, r *http.Request) {
 		busy(w, "session.move_open", "this conversation is open in a window; close it first", nil)
 		return
 	}
-	moved, err := sessionstore.MoveSession(path, SessionDirFor(known), known)
+	srcRoot := h.sessionTreeRoot(filepath.Dir(path))
+	srcSessionDir := filepath.Dir(path)
+	if srcRoot != "" {
+		srcSessionDir = SessionDirFor(srcRoot)
+	}
+	moved, err := sessionstore.MoveSession(path, srcSessionDir, SessionDirFor(known), known)
 	var held *sessionstore.SessionLeaseError
 	switch {
+	case errors.Is(err, sessionstore.ErrSubagentsRunning):
+		busy(w, "session.subagents_running", "this conversation's sub-agent is still running; wait for it to finish", nil)
 	case errors.Is(err, agentcomposition.ErrWorkspaceBound):
 		busy(w, "agent_composition.workspace_bound", "this conversation's composition is bound to its project; start a new conversation in the target project", nil)
 	case errors.Is(err, sessionstore.ErrSameFolder):

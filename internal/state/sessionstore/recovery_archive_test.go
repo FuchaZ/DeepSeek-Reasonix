@@ -43,7 +43,7 @@ func TestSetSessionLineageArchivedRollsBackPartialWrites(t *testing.T) {
 	paths := seedRecoveryArchiveLineage(t)
 	failAt := paths[1]
 	failed := false
-	save := func(path string, meta BranchMeta, touchUpdated bool) error {
+	save := func(path string, meta BranchMeta, touchUpdated bool, _ *BranchMeta) error {
 		if path == failAt && !failed {
 			failed = true
 			return errors.New("injected archive write failure")

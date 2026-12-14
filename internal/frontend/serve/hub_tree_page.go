@@ -8,6 +8,7 @@ import (
 
 	"reasonix/internal/contract/config"
 	"reasonix/internal/platform/worktree"
+	"reasonix/internal/session/control"
 	"reasonix/internal/state/sessionstore"
 	"reasonix/internal/state/store"
 )
@@ -62,6 +63,7 @@ func (h *Hub) projectPage(roots []string, names []string, open map[string]string
 	// is past the window. The list is newest-first, so the first copy to arrive
 	// is the one still being written.
 	lead := map[string]int{}
+	dispatch := map[string]dispatchRef{}
 	for _, si := range listed {
 		dir := filepath.Dir(si.Path)
 		byID, titles := byDir[dir], titlesByDir[dir]
@@ -110,24 +112,35 @@ func (h *Hub) projectPage(roots []string, names []string, open map[string]string
 			lead[lineage] = len(out)
 		}
 		row := treeSession{
-			Path: si.Path, Name: name, Title: title, Turns: si.Turns, RuntimeID: runtimeID, Archived: si.Archived, Unread: si.Unread, ViewedAt: unreadSinceMs(si), LastActiveAt: activeAtMs(si), Legacy: sessionstore.IsForeignSessionLog(si.Path),
+			Path: si.Path, Name: name, Title: title, Turns: si.Turns, RuntimeID: runtimeID, Archived: si.Archived, Pinned: si.Pinned,
+			AutoArchivedAt: autoArchivedAtMs(si), Unread: si.Unread, ViewedAt: unreadSinceMs(si), LastActiveAt: activeAtMs(si), Legacy: sessionstore.IsForeignSessionLog(si.Path),
 		}
 		if window.progressive {
 			known := si.CountsKnown
 			row.CountsKnown, row.MetadataState = &known, si.MetadataState
 		}
+		if si.DispatchDepth > 0 && si.DispatchOpener != "" {
+			dispatch[si.Path] = dispatchRef{depth: si.DispatchDepth, opener: si.DispatchOpener, path: si.DispatchOpenerPath}
+		}
 		out = append(out, row)
-		decorateArchiveState(&out[len(out)-1], si.Path)
 	}
 	unlisted := []treeSession{}
+	children := map[string]map[string][]subagentRunView{}
 	for _, root := range roots {
-		attachVersions(SessionDirFor(root), out, h.openSessionsIn(root))
+		dir := SessionDirFor(root)
+		attachVersions(dir, out, h.openSessionsIn(root))
+		children[dir] = h.subagentChildren(dir)
 		if !window.recent {
 			unlisted = append(unlisted, h.unlistedOpenSessions(root, out, listed)...)
 		}
 	}
+	for dir, byParent := range children {
+		attachSubagents(out, dir, byParent)
+		attachSubagents(unlisted, dir, byParent)
+	}
 	// Never nil: the frontend iterates rows, and a null blanks the window.
 	rows := append(append([]treeSession{}, unlisted...), out...)
+	attachDispatchParents(rows, dispatch)
 	for _, root := range roots {
 		decorateWorkingDirectory(rows, root)
 	}
@@ -253,7 +266,11 @@ func rowTitle(titles titleSnapshot, si sessionstore.SessionInfo, name string) fu
 	return func() string {
 		if !done {
 			done = true
-			title = titles.display(name+".jsonl", titleSource(si.Preview), sessionstore.SessionContentModTime(si.Path).UnixNano(), si.CustomTitle)
+			mod := int64(0)
+			if titles.needsMod(name+".jsonl", si.CustomTitle) {
+				mod = sessionstore.SessionContentModTime(si.Path).UnixNano()
+			}
+			title = titles.display(name+".jsonl", titleSource(si.Preview), mod, si.CustomTitle)
 			if title == "" {
 				title = previewTitle(si.Preview)
 			}
@@ -294,4 +311,57 @@ func activeAtMs(si sessionstore.SessionInfo) int64 {
 		return 0
 	}
 	return si.LastActivityAt.UnixMilli()
+}
+
+func autoArchivedAtMs(si sessionstore.SessionInfo) int64 {
+	if si.AutoArchivedAt.IsZero() {
+		return 0
+	}
+	return si.AutoArchivedAt.UnixMilli()
+}
+
+type dispatchRef struct {
+	depth  int
+	opener string
+	path   string
+}
+
+// attachDispatchParents links a dispatched conversation to the row that opened
+// it, when both are in this window. The row keeps its own lifecycle; the link
+// only says where it belongs in the list.
+func attachDispatchParents(rows []treeSession, dispatch map[string]dispatchRef) {
+	if len(dispatch) == 0 {
+		return
+	}
+	present := make(map[string]bool, len(rows))
+	for i := range rows {
+		present[rows[i].Path] = true
+	}
+	var byKey map[string]string
+	for i := range rows {
+		ref, ok := dispatch[rows[i].Path]
+		if !ok || ref.depth <= 0 || ref.opener == "" {
+			continue
+		}
+		parent := ""
+		if ref.path != "" && present[ref.path] {
+			parent = ref.path
+		} else if ref.path == "" {
+			// Records written before the opener path was stored carry only the
+			// peer key; hashing is the fallback, not the everyday cost.
+			if byKey == nil {
+				byKey = make(map[string]string, len(rows))
+				for j := range rows {
+					if key := control.PeerKeyForSessionPath(rows[j].Path); key != "" {
+						byKey[key] = rows[j].Path
+					}
+				}
+			}
+			parent = byKey[ref.opener]
+		}
+		if parent == "" || parent == rows[i].Path {
+			continue
+		}
+		rows[i].DispatchedFrom = parent
+	}
 }

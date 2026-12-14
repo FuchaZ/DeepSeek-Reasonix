@@ -79,4 +79,12 @@ type treeSession struct {
 	// Versions are this conversation as it stood before each rewind cut it,
 	// newest first. Each is a whole conversation and opens like one.
 	Versions []treeSession `json:"versions,omitempty"`
+	// Subagents are the runs this conversation spawned, newest first. They are
+	// read-only artifacts: they hang under this row and never appear at the top
+	// level as conversations of their own.
+	Subagents []subagentRunView `json:"subagents,omitempty"`
+	// DispatchedFrom is the listed conversation that asked for this one, when
+	// both are in the same project and the window. It is a display link: the
+	// dispatched conversation keeps its own archive, pin and delete.
+	DispatchedFrom string `json:"dispatchedFrom,omitempty"`
 }

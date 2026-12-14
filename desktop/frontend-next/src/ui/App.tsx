@@ -4,7 +4,7 @@ import { CompositionNewContext } from "./CompositionNewContext";
 import { keepSame } from "./stable";
 import { usePaneCallbacks } from "./usePaneCallbacks";
 import { usePickerProjects } from "./useNewSessionPicker";
-import { watchTreeWake } from "./treewake";
+import { useTreeRefresh } from "./useTreeRefresh";
 import { usePinnedSessions } from "./usePinnedSessions";
 import { useWindowNotices } from "./useWindowNotices";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -28,7 +28,6 @@ import { useLinkRouting } from "./links";
 import { useNotificationActivation } from "./useNotificationActivation";
 import { Pane } from "./Pane";
 import { NO_REPORT, type PaneReport } from "./panetypes";
-import { clearDraftForSession } from "./drafts";
 import { DOCK, Gutter, RAIL, dockMax, keepWidth, widthOf } from "./Gutter";
 import { useWindowKeys, type Shortcut } from "./windowkeys";
 import { useEscStop } from "../state/escstop";
@@ -68,6 +67,9 @@ import { Welcome } from "./Welcome";
 import { useSessionSwitch } from "./sessionswitch";
 import { singleFlight } from "./singleflight";
 import { useTreeRead } from "./useTreeRead";
+import { useClosePanes } from "./useClosePanes";
+import { useSessionArchive } from "./useSessionArchive";
+import { useOpenSubagent } from "./useOpenSubagent";
 import { useSidebarOpen } from "./sidebaropen";
 import { useOpenPane } from "./useOpenPane";
 import { useOpenRemotePane } from "./useOpenRemotePane";
@@ -219,12 +221,7 @@ export function App({ hub }: { hub: HubPort }) {
     void refreshPanes();
   }, [refreshPanes]);
 
-  useEffect(() => {
-    const refresh = () => { void refreshPanes(); };
-    const stop = hub.onTreeChanged?.(refresh);
-    const stopWake = watchTreeWake(refresh);
-    return () => { stop?.(); stopWake(); };
-  }, [hub, refreshPanes]);
+  useTreeRefresh(hub, () => { void refreshPanes(); });
 
   const reloadRemotes = useCallback(
     () =>
@@ -353,23 +350,12 @@ export function App({ hub }: { hub: HubPort }) {
   const openPaneRef = useRef(openPane);
   openPaneRef.current = openPane;
 
-  // Awaitable because deleting a conversation has to close its pane first and
-  // then wait: the kernel refuses to erase a transcript its runtime still holds,
-  // so firing the close off and deleting in the same breath races the teardown.
-  // Batched because the reload behind it walks every session on disk, and a
-  // folder's worth of panes must not pay for that once each.
-  const closePanes = useCallback(
-    async (ids: string[]) => {
-      for (const id of ids) await hub.close(id);
-      await reloadPanes();
-    },
-    [hub, reloadPanes],
-  );
+  const closePanes = useClosePanes(hub, reloadPanes);
 
   const openPeerSession = useCallback((path: string) => void openPane({ sessionPath: path }).catch(fail), [openPane, fail]);
 
   const openFromSidebar = useSidebarOpen<PaneView>(runtimes, openPane, setActive, setViewRequests, "flow");
-  const adder = useAddWorkspace(hub, reloadTree, fail, useCallback((workspace) => openPaneRef.current({ root: workspace.root }), []));
+  const adder = useAddWorkspace(hub, reloadTree, fail, useCallback((workspace) => openPaneRef.current({ root: workspace.root }).then(() => undefined), []));
   const { focusFor, openProject, openSettings, openFeedback, openSessionFor } = usePaneCallbacks({
     focusPane, setRail, addFolder: () => adder.add(), showPrefs, setFeedback, runtimes, openPane, fail,
   });
@@ -482,7 +468,7 @@ export function App({ hub }: { hub: HubPort }) {
   // project a session belongs to is decided afterwards, in the composer's
   // project pill. Only the per-project 新建 in the tree names a root — its row
   // already names the project.
-  const startNewSession = useCallback(() => openPane({}).catch(fail), [openPane, fail]);
+  const startNewSession = useCallback(() => openPane({}).then(() => undefined).catch(fail), [openPane, fail]);
 
   usePaneForSheets({
     settings: !!settings,
@@ -511,16 +497,8 @@ export function App({ hub }: { hub: HubPort }) {
     [hub, reloadTree, fail],
   );
 
-  const archiveSession = useCallback(
-    async (path: string, archived: boolean, runtimeId?: string) => {
-      if (runtimeId) await closePanes([runtimeId]);
-      await hub.archiveSession(path, archived);
-      if (archived) clearDraftForSession("", path);
-      if (archived) unpinSession(path);
-      await reloadTree();
-    },
-    [closePanes, hub, reloadTree, unpinSession],
-  );
+  const { archiveSession, archiveSessions } = useSessionArchive(hub, closePanes, reloadTree, unpinSession);
+  const { openSubagent, runRequests } = useOpenSubagent({ runtimes, reports: reportsRef, openPane, focus: setActive, fail });
 
   const branchSession = useBranchSession({ panePorts, runtimes, runsRef, openPane });
 
@@ -634,11 +612,13 @@ export function App({ hub }: { hub: HubPort }) {
           onOpen={openFromSidebar}
           onNew={() => startNewSession()}
           onOpenRemote={openRemotePane}
+          onOpenSubagent={openSubagent}
           onFocusPane={focusPane}
           onClosePanes={closePanes}
           onPause={(runtimeId) => void panePorts.get(runtimeId)?.cancel()}
           onBranch={branchSession}
           onArchive={archiveSession}
+          onArchiveMany={archiveSessions}
           onRename={renameSession}
           onCollapse={() => setRail(false)}
           wallet={report.wallet}
@@ -707,6 +687,7 @@ export function App({ hub }: { hub: HubPort }) {
                   terminalPulse={terminalRequests[rt.id] ?? 0}
                   viewRequest={viewRequests[rt.id]}
                   sessionRef={sessionRefs[rt.id]}
+                  agentRunRequest={runRequests[rt.id]}
                   alert={rt.id === active && !errorBar ? note : undefined}
                   failure={rt.id === active ? errorBar : undefined}
                   connect={first.connect}

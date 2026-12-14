@@ -175,3 +175,18 @@ describe("closing a pane the kernel no longer has", () => {
     await expect(new SseHub().close("r1")).rejects.toBeInstanceOf(HttpError);
   });
 });
+
+it("sends archive and delete batches to their one-shot routes", async () => {
+  const fetch = vi.fn(async (_path: string, _init?: RequestInit) => jsonAnswer(200, { archived: ["/same/session.jsonl"] }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const hub = new SseHub();
+    const result = await hub.archiveSessions(["/same/session.jsonl"], true);
+    await hub.removeSessions(["/same/session.jsonl"]);
+    expect(result.archived).toEqual(["/same/session.jsonl"]);
+    expect(fetch.mock.calls.map(([path, init]) => [path, JSON.parse((init as RequestInit).body as string)])).toEqual([
+      ["/tree/sessions/archive-many", { paths: ["/same/session.jsonl"], archived: true }],
+      ["/tree/sessions/remove-many", { paths: ["/same/session.jsonl"] }],
+    ]);
+  } finally { vi.unstubAllGlobals(); }
+});

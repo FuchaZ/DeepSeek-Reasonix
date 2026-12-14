@@ -7,19 +7,22 @@ import { useBack } from "./back";
 
 /** The selected rows that are still on screen; a row that leaves the displayed set leaves the selection. */
 export function useSelectedRows(displayed: TreeSession[], selection: Set<string> | null, setSelection: Dispatch<SetStateAction<Set<string> | null>>): TreeSession[] {
-  const key = displayed.map((row) => row.path).join("\n");
+  // The visible set is only pruned while a selection exists; outside batch mode
+  // this used to join every row path on every render for a set nobody held.
+  const key = selection ? displayed.map((row) => row.path).join("\n") : "";
   useEffect(() => {
+    if (!selection) return;
     const paths = new Set(key ? key.split("\n") : []);
     setSelection((current) => {
       if (!current) return current;
       const next = new Set([...current].filter((path) => paths.has(path)));
       return next.size === current.size ? current : next;
     });
-  }, [key, setSelection]);
+  }, [key, selection, setSelection]);
   return [...new Map(displayed.filter((row) => selection?.has(row.path)).map((row) => [row.path, row])).values()];
 }
 
-export function SessionBatch({ hub, selection, selected, displayed, onSelect, onExit, onBusy, onClose, onArchive, autoRoot, liveIds, reload, onError }: {
+export function SessionBatch({ hub, selection, selected, displayed, onSelect, onExit, onBusy, onClose, onArchiveMany, autoRoot, liveIds, reload, onError }: {
   hub: HubPort;
   selection: Set<string> | null;
   selected: TreeSession[];
@@ -28,7 +31,7 @@ export function SessionBatch({ hub, selection, selected, displayed, onSelect, on
   onExit: () => void;
   onBusy: (busy: boolean) => void;
   onClose: (ids: string[]) => Promise<void>;
-  onArchive: (path: string, archived: boolean, runtimeId?: string) => Promise<void>;
+  onArchiveMany: (paths: string[], archived: boolean, runtimeIds: string[]) => Promise<string[]>;
   /** The auto workspace's root: a selected row writing there is a task
    *  conversation, and its delete takes the whole footprint. */
   autoRoot?: string;
@@ -64,33 +67,29 @@ export function SessionBatch({ hub, selection, selected, displayed, onSelect, on
     if (blocked) return;
     setPhase(action);
     onBusy(true);
-    const failed = new Set<string>();
-    let firstError: unknown;
-    let removed = false;
-    for (const row of selected) {
-      try {
-        if (row.runtimeId && liveIds([row.runtimeId]).length > 0) throw new Error(t("session.selected_sessions_are_running_stop"));
-        if (action === "delete") {
-          if (row.runtimeId) await onClose([row.runtimeId]);
-          await hub.removeSession(row.path);
-          clearDraftForSession("", row.path);
-          removed = true;
-        } else {
-          await onArchive(row.path, action === "archive", row.runtimeId);
-        }
-      } catch (e) {
-        failed.add(row.path);
-        firstError ??= e;
+    const paths = selected.map((row) => row.path);
+    const runtimeIds = selected.flatMap((row) => row.runtimeId ? [row.runtimeId] : []);
+    try {
+      if (action === "delete") {
+        if (runtimeIds.length > 0) await onClose(runtimeIds);
+        await hub.removeSessions(paths);
+        for (const path of paths) clearDraftForSession("", path);
+        await reload();
+        onSelect(new Set());
+      } else {
+        const failed = await onArchiveMany(paths, action === "archive", runtimeIds);
+        if (failed.length > 0) onError(new Error(t("session.n_sessions_could_not_be_archived", { n: failed.length })));
+        onSelect(new Set(failed));
       }
+    } catch (e) {
+      // A whole-request refusal leaves every selected row where it was; the
+      // per-path archive failures arrive in the result and stay selected.
+      onError(e);
+    } finally {
+      setPhase("idle");
+      onBusy(false);
+      deleteButton.current?.focus();
     }
-    if (removed) {
-      try { await reload(); } catch (e) { firstError ??= e; }
-    }
-    onSelect(failed);
-    setPhase("idle");
-    onBusy(false);
-    if (firstError) onError(firstError);
-    deleteButton.current?.focus();
   };
 
   // The two kinds the delete speaks about: a task conversation's footprint is

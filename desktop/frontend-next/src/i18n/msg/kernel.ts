@@ -708,6 +708,7 @@ export const KERNEL: Messages = {
   "kernel.this_conversation_is_open_in": { zh: "该会话正在窗口里打开，先关闭它再移动", en: "This conversation is open in a window; close it before moving it" },
   "kernel.this_conversation_is_running_stop": { zh: "该会话正在运行，停止后再删除", en: "This conversation is running. Stop it before deleting it" },
   "kernel.this_conversation_is_still_being": { zh: "该会话还在被写入，稍后再移动", en: "This conversation is still being written to; move it a little later" },
+  "kernel.one_of_this_conversations_sub": { zh: "该会话的子代理还在运行，等它结束再移动", en: "One of this conversation's sub-agents is still running; wait for it to finish before moving" },
   "kernel.this_conversations_composition_is_bound": { zh: "此会话的组合已绑定原项目，请在目标项目新建会话", en: "This conversation's composition is bound to its project. Start a new conversation in the target project" },
   "kernel.this_conversations_history_is_over": { zh: "这个会话的历史超过了安全读取上限，没有打开；文件完好未改动", en: "This conversation's history is over the safe read limit, so it was not opened; the file is intact and unchanged" },
   "kernel.this_conversations_record_is_incomplete": { zh: "这个会话的记录不完整，不能移动；先让它自己恢复", en: "This conversation's record is incomplete and cannot be moved; let it recover first" },

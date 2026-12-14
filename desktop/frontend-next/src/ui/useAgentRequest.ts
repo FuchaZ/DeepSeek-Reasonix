@@ -25,10 +25,18 @@ export function useAgentRequest(port: AgentPort, reveal: () => void) {
     reveal();
     return true;
   }, [port, reveal]);
+  const openRef = useCallback((ref: string, name: string) => {
+    const req: AgentRequest = {
+      runs: [{ ref, name }],
+      consumed: () => setRequest((now) => (now === req ? undefined : now)),
+    };
+    setRequest(req);
+    reveal();
+  }, [reveal]);
   const openJob = useCallback((job: { id: string; name: string }) => {
     const req: AgentRequest = { jobs: [job], consumed: () => setRequest((now) => (now === req ? undefined : now)) };
     setRequest(req);
     reveal();
   }, [reveal]);
-  return { request, open, openJob };
+  return { request, open, openRef, openJob };
 }

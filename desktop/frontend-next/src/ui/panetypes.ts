@@ -5,6 +5,14 @@ import type { Adder } from "./addws";import type { ConnectOffer } from "./Connec
 import type { PaneView } from "../state/paneview";
 import type { PickerProject } from "./useNewSessionPicker";
 
+/** A sub-agent run the sidebar asked a pane to open. The serial keeps a
+ *  re-render from opening the same tab twice. */
+export interface AgentRunRequest {
+  ref: string;
+  name: string;
+  n: number;
+}
+
 // PaneReport is what the window's own chrome needs from whichever pane has
 // focus: everything else about a session stays inside the pane that owns it.
 export interface PaneReport {
@@ -76,6 +84,9 @@ export interface PaneProps {
   terminalPulse?: number;
   viewRequest?: { to: PaneView; n: number };
   sessionRef?: { n: number; id: string; title: string };
+  // A sub-agent run the sidebar asked this pane to open. The serial is what
+  // keeps a re-render from opening it twice.
+  agentRunRequest?: AgentRunRequest;
   onSettings: (section?: string) => void;
   // Opens the feedback form; a notice in this pane can be reported from where it appeared.
   onFeedback?: () => void;

@@ -26,15 +26,14 @@ func (h *Hub) archiveWorkspaceSessions(dir string) error {
 	for openPath := range open {
 		excluded = append(excluded, openPath)
 	}
+	paths := make([]string, 0, len(infos))
 	for _, info := range infos {
 		if info.Archived || store.IsSubagentTranscriptName(filepath.Base(info.Path)) {
 			continue
 		}
-		if err := sessionstore.SetSessionLineageArchived(info.Path, true, excluded...); err != nil {
-			return err
-		}
+		paths = append(paths, info.Path)
 	}
-	return nil
+	return sessionstore.SetSessionsLineageArchived(paths, true, excluded...)
 }
 
 // workspaceHasListableSessions says whether the folder still holds a

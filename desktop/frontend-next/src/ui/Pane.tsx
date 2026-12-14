@@ -97,6 +97,10 @@ const NO_COST: CurrencyAmount[] = [];
 
 type SessionRead = { kind: "pending" } | { kind: "settled"; status: SessionStatus | null };
 
+// One sidebar request opens one tab. A remount after switching panes must not
+// reopen a run the person already closed.
+const seenAgentRuns = new Set<string>();
+
 const totalsOf = (st: SessionStatus) => ({
   kind: "__totals",
   hit: st.cacheHit,
@@ -107,7 +111,7 @@ const totalsOf = (st: SessionStatus) => ({
   incompleteReason: st.sessionCostQuote?.incompleteReason,
 });
 
-function PaneView({ port, hub, rt, title, active, visible, sideHost, side, onFocus, onReport, onSessionChanged, onTurnDone, pulse, findPulse, findTogglePulse = 0, filesPulse = 0, terminalPulse = 0, viewRequest, sessionRef, onSettings, onFeedback, onOpenSession, onOpenProject, projects = [], adder, connect, theme, dockW, dockMax, onDockW, manualBrowser = false, onManualBrowser, alert, failure }: PaneProps) {
+function PaneView({ port, hub, rt, title, active, visible, sideHost, side, onFocus, onReport, onSessionChanged, onTurnDone, pulse, findPulse, findTogglePulse = 0, filesPulse = 0, terminalPulse = 0, viewRequest, sessionRef, agentRunRequest, onSettings, onFeedback, onOpenSession, onOpenProject, projects = [], adder, connect, theme, dockW, dockMax, onDockW, manualBrowser = false, onManualBrowser, alert, failure }: PaneProps) {
   const [s, dispatch] = useReducer(reduce, initialState);
   const [traj, trajDispatch] = useReducer(reduceTraj, initialTraj);
   const [sessionRead, setSessionRead] = useState<SessionRead>({ kind: "pending" });
@@ -164,6 +168,15 @@ function PaneView({ port, hub, rt, title, active, visible, sideHost, side, onFoc
   const agentRuns = useAgentRequest(port, revealBrowser);
   const openRun = agentRuns.open;
   const openJob = agentRuns.openJob;
+  // The sidebar names a run by its ref; this pane turns that into the same
+  // workbench tab a card's open button produces.
+  useEffect(() => {
+    if (!agentRunRequest) return;
+    const key = `${rt.id}:${agentRunRequest.n}`;
+    if (seenAgentRuns.has(key)) return;
+    seenAgentRuns.add(key);
+    agentRuns.openRef(agentRunRequest.ref, agentRunRequest.name);
+  }, [agentRunRequest, agentRuns.openRef, rt.id]);
   const conversationFiles = useConversationFiles(port, status?.workspaceRoot ?? rt.root, !!rt.host, visible && tab === "flow", revealBrowser, notify);
   // Compaction cards are minted and settled only by events that bump the revision.
   // eslint-disable-next-line react-hooks/exhaustive-deps

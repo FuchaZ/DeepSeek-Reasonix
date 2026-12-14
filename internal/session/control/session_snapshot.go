@@ -515,7 +515,7 @@ func removeSessionArtifacts(path string) error {
 			return err
 		}
 	}
-	if err := delegation.DeleteSubagentsByParent(filepath.Dir(path), sessionstore.BranchID(path)); err != nil {
+	if err := delegation.DeleteSubagentsByParent(sessionstore.SubagentSessionDir(filepath.Dir(path)), sessionstore.BranchID(path)); err != nil {
 		return err
 	}
 	if err := sessionstore.ClearCleanupPending(path); err != nil {

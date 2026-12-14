@@ -424,6 +424,7 @@ const SAID: Record<string, string> = {
   "session.move_open": "kernel.this_conversation_is_open_in",
   "session.move_held": "kernel.this_conversation_is_still_being",
   "session.move_held_by": "kernel.another_process_holds_this_session",
+  "session.subagents_running": "kernel.one_of_this_conversations_sub",
   "session.same_project": "kernel.it_is_already_in_this",
   "session.unreadable": "kernel.this_conversations_record_is_incomplete",
   "session.bind_failed": "kernel.could_not_take_over_this",

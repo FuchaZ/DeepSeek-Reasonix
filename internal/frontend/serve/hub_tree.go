@@ -40,6 +40,7 @@ func (h *Hub) registerTreeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /tree/sessions/remove", h.removeSession)
 	mux.HandleFunc("POST /tree/sessions/remove-many", h.removeSessions)
 	mux.HandleFunc("POST /tree/sessions/archive", h.archiveSession)
+	mux.HandleFunc("POST /tree/sessions/archive-many", h.archiveSessions)
 	mux.HandleFunc("POST /tree/sessions/pin", h.pinSession)
 	mux.HandleFunc("POST /tree/sessions/viewed", h.markSessionViewed)
 	mux.HandleFunc("POST /tree/sessions/move", h.moveSession)
@@ -776,17 +777,4 @@ func workspaceRootForSession(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(meta.WorkspaceRoot)
-}
-
-// decorateArchiveState reads the two marks the listing does not carry; the
-// tree is bounded per workspace, so this is a handful of sidecar reads.
-func decorateArchiveState(row *treeSession, path string) {
-	m, ok, err := sessionstore.LoadBranchMeta(path)
-	if err != nil || !ok {
-		return
-	}
-	row.Pinned = m.Pinned
-	if !m.AutoArchivedAt.IsZero() {
-		row.AutoArchivedAt = m.AutoArchivedAt.UnixMilli()
-	}
 }

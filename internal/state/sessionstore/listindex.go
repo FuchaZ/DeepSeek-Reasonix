@@ -17,11 +17,12 @@ const listIndexName = ".list-index.json"
 // listIndexFormat changes whenever SessionOrderInfo or the way a row is read
 // from the files changes, so an index written by another build is not trusted.
 // TestListIndexFormatTracksTheRowShape holds it to the row's shape.
-const listIndexFormat = 3
+const listIndexFormat = 6
 
-// listIndexMin is the folder size from which an index is kept. A small folder
-// reads in milliseconds and is not worth a file of its own.
-const listIndexMin = 100
+// listIndexMin is the folder size from which an index is kept. The sidebar
+// re-reads every folder on each refresh, so a folder worth more than a handful
+// of sidecars earns one; only a very small folder is cheaper to list directly.
+const listIndexMin = 16
 
 // fileStamp is what one directory listing says about a file, with no open: a
 // size and a modification time. A file that is absent has the zero stamp.
@@ -92,8 +93,28 @@ func (s stampSet) of(e fs.DirEntry, full string) (listPrint, bool) {
 // the write itself is atomic, so a reader never sees half of it.
 var listIndexMu sync.Mutex
 
+type cachedListIndex struct {
+	size int64
+	mod  int64
+	idx  listIndex
+}
+
+var listIndexCache sync.Map // path -> cachedListIndex
+
 func loadListIndex(dir string) listIndex {
-	raw, err := os.ReadFile(filepath.Join(dir, listIndexName))
+	path := filepath.Join(dir, listIndexName)
+	info, err := os.Stat(path)
+	if err != nil {
+		listIndexCache.Delete(path)
+		return listIndex{}
+	}
+	if cached, ok := listIndexCache.Load(path); ok {
+		entry := cached.(cachedListIndex)
+		if entry.size == info.Size() && entry.mod == info.ModTime().UnixNano() {
+			return entry.idx
+		}
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return listIndex{}
 	}
@@ -101,6 +122,7 @@ func loadListIndex(dir string) listIndex {
 	if json.Unmarshal(raw, &idx) != nil || idx.Format != listIndexFormat {
 		return listIndex{}
 	}
+	listIndexCache.Store(path, cachedListIndex{size: info.Size(), mod: info.ModTime().UnixNano(), idx: idx})
 	return idx
 }
 
@@ -123,7 +145,12 @@ func saveListIndex(dir string, was listIndex, now map[string]listIndexEntry, reu
 	}
 	_, werr := tmp.Write(raw)
 	cerr := tmp.Close()
-	if werr != nil || cerr != nil || os.Rename(tmp.Name(), filepath.Join(dir, listIndexName)) != nil {
+	path := filepath.Join(dir, listIndexName)
+	if werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
 		_ = os.Remove(tmp.Name())
+		return
+	}
+	if info, err := os.Stat(path); err == nil {
+		listIndexCache.Store(path, cachedListIndex{size: info.Size(), mod: info.ModTime().UnixNano(), idx: listIndex{Format: listIndexFormat, Entries: now}})
 	}
 }

@@ -17,8 +17,9 @@ const sessions: TreeSession[] = [
 ];
 
 function draw(rows = sessions, scope: "all" | "archived" = "all", folded = new Set<string>()) {
-  const hub = { removeSession: vi.fn().mockResolvedValue(undefined) };
+  const hub = { removeSession: vi.fn().mockResolvedValue(undefined), removeSessions: vi.fn().mockResolvedValue(undefined) };
   const onArchive = vi.fn().mockResolvedValue(undefined);
+  const onArchiveMany = vi.fn().mockResolvedValue([]);
   const onClose = vi.fn().mockResolvedValue(undefined);
   const onOpen = vi.fn().mockResolvedValue(undefined);
   const onFocus = vi.fn();
@@ -29,9 +30,9 @@ function draw(rows = sessions, scope: "all" | "archived" = "all", folded = new S
   const props = { hub: hub as never, tree: [{ root: "/w", name: "Project", sessions: rows }] as TreeWorkspace[],
     treeRead: true, runtimes: [{ id: "r1" }] as never, active: "r1", folded, onFold: vi.fn(), reload,
     onOpen, onFocus, onClose, liveIds: (ids: string[]) => ids.filter((id) => live.includes(id)), runs: {},
-    scope, onArchive, onRename: vi.fn(), onError, adder: { add, close: vi.fn(), at: null } as never };
+    scope, onArchive, onArchiveMany, onRename: vi.fn(), onError, adder: { add, close: vi.fn(), at: null } as never };
   const view = render(<RailSearch><Workspaces {...props} /></RailSearch>);
-  return { hub, onArchive, onClose, onOpen, onFocus, onError, reload, add,
+  return { hub, onArchive, onArchiveMany, onClose, onOpen, onFocus, onError, reload, add,
     live: (ids: string[]) => { live = ids; view.rerender(<RailSearch><Workspaces {...props}
       runs={Object.fromEntries(ids.map((id) => [id, { run: "running", live: true }]))} /></RailSearch>); },
     update: (tree: TreeWorkspace[]) => { props.tree = tree; view.rerender(<RailSearch><Workspaces {...props} /></RailSearch>); },
@@ -98,9 +99,8 @@ it("archives selected sessions through the same owner as an individual row", asy
   const pane = draw();
   await selectAll();
   await userEvent.click(screen.getByRole("button", { name: "归档所选会话" }));
-  await waitFor(() => expect(pane.onArchive).toHaveBeenCalledTimes(2));
-  expect(pane.onArchive).toHaveBeenNthCalledWith(1, "/sessions/a.jsonl", true, "r1");
-  expect(pane.onArchive).toHaveBeenNthCalledWith(2, "/sessions/b.jsonl", true, undefined);
+  await waitFor(() => expect(pane.onArchiveMany).toHaveBeenCalledTimes(1));
+  expect(pane.onArchiveMany).toHaveBeenCalledWith(["/sessions/a.jsonl", "/sessions/b.jsonl"], true, ["r1"]);
   expect(screen.getByText("已选 0 个会话")).toBeTruthy();
 });
 
@@ -108,8 +108,8 @@ it("restores only the selected archived rows", async () => {
   const pane = draw(sessions, "archived");
   await selectAll();
   await userEvent.click(screen.getByRole("button", { name: "取消所选会话归档" }));
-  await waitFor(() => expect(pane.onArchive).toHaveBeenCalledWith("/sessions/c.jsonl", false, undefined));
-  expect(pane.onArchive).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(pane.onArchiveMany).toHaveBeenCalledWith(["/sessions/c.jsonl"], false, []));
+  expect(pane.onArchiveMany).toHaveBeenCalledTimes(1);
 });
 
 it("confirms the selected names before deletion and lets Escape cancel without a mutation", async () => {
@@ -118,28 +118,27 @@ it("confirms the selected names before deletion and lets Escape cancel without a
   await userEvent.click(screen.getByRole("button", { name: "删除所选会话" }));
   const question = screen.getByRole("alertdialog", { name: "删除 2 个会话？" });
   expect(within(question).getByText("Alpha、Beta")).toBeTruthy();
-  expect(pane.hub.removeSession).not.toHaveBeenCalled();
+  expect(pane.hub.removeSessions).not.toHaveBeenCalled();
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "删除所选会话" }));
   expect(pane.onClose).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "删除所选会话" }));
   await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "删除" }));
-  await waitFor(() => expect(pane.hub.removeSession).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(pane.hub.removeSessions).toHaveBeenCalledTimes(1));
   expect(pane.onClose).toHaveBeenCalledWith(["r1"]);
-  expect(pane.onClose.mock.invocationCallOrder[0]).toBeLessThan(pane.hub.removeSession.mock.invocationCallOrder[0]!);
-  expect(pane.hub.removeSession).toHaveBeenNthCalledWith(1, "/sessions/a.jsonl");
-  expect(pane.hub.removeSession).toHaveBeenNthCalledWith(2, "/sessions/b.jsonl");
+  expect(pane.onClose.mock.invocationCallOrder[0]).toBeLessThan(pane.hub.removeSessions.mock.invocationCallOrder[0]!);
+  expect(pane.hub.removeSessions).toHaveBeenCalledWith(["/sessions/a.jsonl", "/sessions/b.jsonl"]);
   expect(pane.reload).toHaveBeenCalledTimes(1);
 });
 
 it("keeps failed rows selected while removing successful rows from the batch", async () => {
   const pane = draw();
-  const failure = new Error("storage unavailable");
-  pane.onArchive.mockRejectedValueOnce(failure);
+  pane.onArchiveMany.mockResolvedValueOnce(["/sessions/a.jsonl"]);
   await selectAll();
   await userEvent.click(screen.getByRole("button", { name: "归档所选会话" }));
-  await waitFor(() => expect(pane.onError).toHaveBeenCalledWith(failure));
+  await waitFor(() => expect(pane.onArchiveMany).toHaveBeenCalledTimes(1));
+  expect(pane.onError).toHaveBeenCalledTimes(1);
   expect(screen.getByText("已选 1 个会话")).toBeTruthy();
   expect(screen.getByRole("treeitem", { name: /Alpha/ }).getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("treeitem", { name: /Beta/ }).getAttribute("aria-selected")).toBe("false");
@@ -153,52 +152,51 @@ it("does not stop running sessions, including a turn that starts after selection
   expect((screen.getByRole("button", { name: "删除所选会话" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText("所选会话正在运行，停止后才能操作")).toBeTruthy();
   expect(pane.onClose).not.toHaveBeenCalled();
-  expect(pane.hub.removeSession).not.toHaveBeenCalled();
+  expect(pane.hub.removeSessions).not.toHaveBeenCalled();
 });
 
-it("rechecks each running state during a batch instead of stopping a newly started turn", async () => {
+it("keeps a path the kernel refused to archive selected", async () => {
   const pane = draw([sessions[0]!, { ...sessions[1]!, runtimeId: "r2" }]);
-  pane.onArchive.mockImplementationOnce(async () => pane.live(["r2"]));
+  pane.onArchiveMany.mockResolvedValueOnce(["/sessions/b.jsonl"]);
   await selectAll();
   await userEvent.click(screen.getByRole("button", { name: "归档所选会话" }));
-  await waitFor(() => expect(pane.onError).toHaveBeenCalled());
-  expect(pane.onArchive).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(pane.onArchiveMany).toHaveBeenCalledTimes(1));
   expect(pane.onClose).not.toHaveBeenCalled();
+  expect(screen.getByText("已选 1 个会话")).toBeTruthy();
   expect(screen.getByRole("treeitem", { name: /Beta/ }).getAttribute("aria-selected")).toBe("true");
 });
 
-it("keeps a session when closing its pane is refused and still deletes the other selected row", async () => {
+it("keeps the whole batch when closing a pane is refused", async () => {
   const pane = draw();
   const failure = new Error("pane cannot close");
   const kept = draftKey("", "/w", "/sessions/a.jsonl");
-  const removed = draftKey("", "/w", "/sessions/b.jsonl");
+  const keptOther = draftKey("", "/w", "/sessions/b.jsonl");
   const remote = draftKey("other-host", "/w", "/sessions/b.jsonl");
   writeDraft(kept, "keep the refused session");
-  writeDraft(removed, "delete with the removed session");
+  writeDraft(keptOther, "keep the other selected session");
   writeDraft(remote, "keep the remote session");
   pane.onClose.mockRejectedValueOnce(failure);
   await selectAll();
   await userEvent.click(screen.getByRole("button", { name: "删除所选会话" }));
   await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "删除" }));
   await waitFor(() => expect(pane.onError).toHaveBeenCalledWith(failure));
-  expect(pane.hub.removeSession).toHaveBeenCalledTimes(1);
-  expect(pane.hub.removeSession).toHaveBeenCalledWith("/sessions/b.jsonl");
-  expect(screen.getByText("已选 1 个会话")).toBeTruthy();
+  expect(pane.hub.removeSessions).not.toHaveBeenCalled();
+  expect(screen.getByText("已选 2 个会话")).toBeTruthy();
   expect(readDraft(kept)).toBe("keep the refused session");
-  expect(readDraft(removed)).toBe("");
+  expect(readDraft(keptOther)).toBe("keep the other selected session");
   expect(readDraft(remote)).toBe("keep the remote session");
 });
 
 it("keeps a pending batch from being submitted twice", async () => {
   const pane = draw();
   let release: () => void = () => {};
-  pane.onArchive.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+  pane.onArchiveMany.mockImplementationOnce(() => new Promise<string[]>((resolve) => { release = () => resolve([]); }));
   await selectAll();
   await userEvent.dblClick(screen.getByRole("button", { name: "归档所选会话" }));
-  expect(pane.onArchive).toHaveBeenCalledTimes(1);
+  expect(pane.onArchiveMany).toHaveBeenCalledTimes(1);
   expect((screen.getByRole("button", { name: "完成选择" }) as HTMLButtonElement).disabled).toBe(true);
   await act(async () => release());
-  await waitFor(() => expect(pane.onArchive).toHaveBeenCalledTimes(2));
+  expect(pane.onArchiveMany).toHaveBeenCalledTimes(1);
 });
 
 it("selects only displayed rows and clears the selection when the query changes", async () => {
@@ -208,7 +206,7 @@ it("selects only displayed rows and clears the selection when the query changes"
   expect(screen.getByText("已选 35 个会话")).toBeTruthy();
   await userEvent.type(screen.getByRole("searchbox", { name: "搜索会话 / 项目" }), "Task 34");
   expect(screen.getByText("已选 0 个会话")).toBeTruthy();
-  expect(pane.onArchive).not.toHaveBeenCalled();
+  expect(pane.onArchiveMany).not.toHaveBeenCalled();
 });
 
 it("drops deleted selections when a tree refresh removes their canonical rows", async () => {
@@ -217,8 +215,8 @@ it("drops deleted selections when a tree refresh removes their canonical rows", 
   pane.update([{ root: "/w", name: "Project", sessions: [sessions[1]!] }]);
   expect(screen.getByText("已选 1 个会话")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "归档所选会话" }));
-  await waitFor(() => expect(pane.onArchive).toHaveBeenCalledWith("/sessions/b.jsonl", true, undefined));
-  expect(pane.onArchive).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(pane.onArchiveMany).toHaveBeenCalledWith(["/sessions/b.jsonl"], true, []));
+  expect(pane.onArchiveMany).toHaveBeenCalledTimes(1);
 });
 
 it("removes hidden selections when projects are folded", async () => {
@@ -241,7 +239,7 @@ it("removes hidden selections when projects are folded", async () => {
   pane.fold(new Set(["/w", "/other"]));
   expect(screen.getByText("已选 0 个会话")).toBeTruthy();
   expect((screen.getByRole("button", { name: "删除所选会话" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(pane.onArchive).not.toHaveBeenCalled();
+  expect(pane.onArchiveMany).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "完成选择" }));
   // Every project is folded, so there is nothing left to select and the entry
   // is disabled; focus lands on the list's own way in instead.

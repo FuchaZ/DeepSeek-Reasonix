@@ -19,7 +19,13 @@ import (
 // cache handles, and a stale writer must not undo an explicit rename.
 var titleCacheMu sync.Mutex
 
-type titleCache struct{ dir string }
+type titleCache struct {
+	dir       string
+	cached    titleSnapshot
+	cachedOK  bool
+	cacheSize int64
+	cacheMod  int64
+}
 
 type titleEntry struct {
 	Title      string `json:"title"`
@@ -34,6 +40,7 @@ func (c *titleCache) setDir(dir string) {
 	titleCacheMu.Lock()
 	defer titleCacheMu.Unlock()
 	c.dir = dir
+	c.cachedOK = false
 }
 
 func (c *titleCache) load() (map[string]titleEntry, error) {
@@ -69,12 +76,34 @@ type titleSnapshot map[string]titleEntry
 func (c *titleCache) snapshot() titleSnapshot {
 	titleCacheMu.Lock()
 	defer titleCacheMu.Unlock()
+	path := filepath.Join(c.dir, ".session-titles.json")
+	if info, err := os.Stat(path); err == nil && c.cachedOK && c.cacheSize == info.Size() && c.cacheMod == info.ModTime().UnixNano() {
+		return c.cached
+	}
 	entries, _ := c.load()
-	return titleSnapshot(entries)
+	c.cached = titleSnapshot(entries)
+	c.cachedOK = true
+	if info, err := os.Stat(path); err == nil {
+		c.cacheSize, c.cacheMod = info.Size(), info.ModTime().UnixNano()
+	} else {
+		c.cachedOK = false
+	}
+	return c.cached
 }
 
 func (c *titleCache) display(name, source string, mod int64, custom string) string {
 	return c.snapshot().display(name, source, mod, custom)
+}
+
+// needsMod reports whether display will read the transcript's modification
+// time. A source-hashed or explicit title never does; asking for it would stat
+// the transcript twice per row for a value the title cannot use.
+func (snapshot titleSnapshot) needsMod(name, custom string) bool {
+	if strings.TrimSpace(custom) != "" {
+		return false
+	}
+	entry := snapshot[name]
+	return entry.Title != "" && entry.SourceHash == "" && !entry.Explicit
 }
 
 func (snapshot titleSnapshot) display(name, source string, mod int64, custom string) string {

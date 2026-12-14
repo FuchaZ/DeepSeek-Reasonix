@@ -98,11 +98,51 @@ type SubagentArtifact struct {
 // them, never as conversations of their own.
 const subagentsTreeName = "subagents"
 
+// SubagentSessionDir names the sessions tree root a transcript's runs file
+// under. Task transcripts nest by date while their runs stay at the project
+// root; a flat transcript is already its own root.
+func SubagentSessionDir(dir string) string {
+	start := dir
+	for range 4 {
+		if st, err := os.Stat(filepath.Join(dir, subagentsTreeName)); err == nil && st.IsDir() {
+			return dir
+		}
+		next := filepath.Dir(dir)
+		if next == dir {
+			break
+		}
+		dir = next
+	}
+	return start
+}
+
 // ListSubagentsByParent returns persisted sub-agent artifacts whose metadata
 // declares the given parent session owner.
 func ListSubagentsByParent(sessionDir, parentSession string) ([]SubagentArtifact, error) {
 	parentSession = strings.TrimSpace(parentSession)
 	if strings.TrimSpace(sessionDir) == "" || parentSession == "" {
+		return nil, nil
+	}
+	all, err := ListSubagentsInDir(sessionDir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SubagentArtifact, 0, len(all))
+	for _, artifact := range all {
+		if strings.TrimSpace(artifact.Meta.ParentSession) != parentSession {
+			continue
+		}
+		out = append(out, artifact)
+	}
+	return out, nil
+}
+
+// ListSubagentsInDir returns every persisted sub-agent artifact under sessionDir.
+// One directory read answers every parent in it; a caller that needs one parent
+// filters on Meta.ParentSession.
+func ListSubagentsInDir(sessionDir string) ([]SubagentArtifact, error) {
+	sessionDir = strings.TrimSpace(sessionDir)
+	if sessionDir == "" {
 		return nil, nil
 	}
 	dir := filepath.Join(sessionDir, subagentsTreeName)
@@ -113,7 +153,8 @@ func ListSubagentsByParent(sessionDir, parentSession string) ([]SubagentArtifact
 		}
 		return nil, err
 	}
-	out := []SubagentArtifact{}
+	out := make([]SubagentArtifact, 0, len(entries))
+	var errs []error
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".meta.json") {
 			continue
@@ -125,14 +166,15 @@ func ListSubagentsByParent(sessionDir, parentSession string) ([]SubagentArtifact
 		metaPath := filepath.Join(dir, entry.Name())
 		data, err := fileencoding.ReadFileUTF8(metaPath)
 		if err != nil {
-			return nil, err
+			errs = append(errs, err)
+			continue
 		}
 		var meta SubagentMeta
 		if err := json.Unmarshal(data, &meta); err != nil {
 			continue
 		}
-		if strings.TrimSpace(meta.ParentSession) != parentSession {
-			continue
+		if meta.Ref == "" {
+			meta.Ref = ref
 		}
 		out = append(out, SubagentArtifact{
 			Ref:         ref,
@@ -141,7 +183,7 @@ func ListSubagentsByParent(sessionDir, parentSession string) ([]SubagentArtifact
 			Meta:        meta,
 		})
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 func ValidSubagentRef(ref string) bool {

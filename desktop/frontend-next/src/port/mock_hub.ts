@@ -312,6 +312,10 @@ export class MockHub implements HubPort {
     return Promise.resolve();
   }
 
+  removeSessions(_paths: string[]) {
+    return Promise.resolve();
+  }
+
   removeRemoteSession(_host: string, _path: string) {
     return Promise.resolve();
   }
@@ -320,6 +324,11 @@ export class MockHub implements HubPort {
     const key = JSON.stringify([host, path]);
     this.flags.set(key, { ...this.flags.get(key), archived, ...(archived ? { pinned: false } : {}) });
     return Promise.resolve();
+  }
+
+  archiveSessions(paths: string[], archived: boolean) {
+    for (const path of paths) void this.archiveSession(path, archived);
+    return Promise.resolve({ archived: paths });
   }
 
   pinSession(path: string, pinned: boolean, host = "") {
