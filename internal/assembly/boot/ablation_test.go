@@ -35,7 +35,7 @@ func TestAblationRemovesOnlyTheTargetedToolSurfaces(t *testing.T) {
 	t.Chdir(robustTempDir(t))
 
 	full := builtToolNames(t, ablation.Set{})
-	for _, name := range []string{"spawn_agents", "read_subagent_result", "history", "memory", "remember", "list_sessions"} {
+	for _, name := range []string{"spawn_agents", "send_subagent_message", "read_subagent_result", "history", "memory", "remember", "list_sessions"} {
 		if !full[name] {
 			t.Fatalf("control arm is missing %s; the ablation assertions below would be vacuous", name)
 		}
@@ -45,7 +45,7 @@ func TestAblationRemovesOnlyTheTargetedToolSurfaces(t *testing.T) {
 	}
 
 	noSubagent := builtToolNames(t, ablation.New(ablation.Subagent))
-	for _, name := range []string{"spawn_agents", "read_subagent_result"} {
+	for _, name := range []string{"spawn_agents", "send_subagent_message", "read_subagent_result"} {
 		if noSubagent[name] {
 			t.Errorf("subagent ablation left %s registered", name)
 		}

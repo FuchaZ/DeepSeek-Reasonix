@@ -40,6 +40,10 @@ type steerInbox struct {
 	drainedQueue bool
 	// running is true while a Run is executing. Intake is open only then.
 	running bool
+	// wake is closed and replaced under the lock on every admission.
+	wake chan struct{}
+	// wakeUser is wake for guidance only the person sent.
+	wakeUser chan struct{}
 }
 
 // open admits guidance for the Run that is starting.
@@ -48,6 +52,8 @@ func (s *steerInbox) open() {
 	defer s.mu.Unlock()
 	s.drainedQueue = false
 	s.running = true
+	s.wake = make(chan struct{})
+	s.wakeUser = make(chan struct{})
 }
 
 // admit queues guidance and reports whether intake was open. On false nothing
@@ -60,7 +66,53 @@ func (s *steerInbox) admit(e steerEntry) bool {
 	}
 	s.queue = append(s.queue, e)
 	s.drainedQueue = false
+	if s.wake != nil {
+		close(s.wake)
+		s.wake = make(chan struct{})
+	}
+	if e.source == sessionstore.SteerByUser && s.wakeUser != nil {
+		close(s.wakeUser)
+		s.wakeUser = make(chan struct{})
+	}
 	return true
+}
+
+// signal returns a channel that closes when the next guidance is admitted, or
+// an already-closed one when guidance is waiting. A blocking tool selects on it
+// so the user's message is read at the next model request rather than after
+// the call returns. The caller does not own the channel.
+func (s *steerInbox) signal() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.queue) > 0 {
+		closed := make(chan struct{})
+		close(closed)
+		return closed
+	}
+	if s.wake == nil {
+		s.wake = make(chan struct{})
+	}
+	return s.wake
+}
+
+// userSignal is signal restricted to guidance the person sent. A tool that
+// reshapes its own run on guidance selects on this channel, so the runtime's
+// own notices and another session's message do not stand in for the user. The
+// caller does not own the channel.
+func (s *steerInbox) userSignal() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.queue {
+		if e.source == sessionstore.SteerByUser {
+			closed := make(chan struct{})
+			close(closed)
+			return closed
+		}
+	}
+	if s.wakeUser == nil {
+		s.wakeUser = make(chan struct{})
+	}
+	return s.wakeUser
 }
 
 // take removes the next entry. Loading its body is the caller's, so no inbox
@@ -140,6 +192,14 @@ func (s *steerInbox) close() []steerEntry {
 		s.drainedQueue = true
 	}
 	s.running = false
+	if s.wake != nil {
+		close(s.wake)
+		s.wake = nil
+	}
+	if s.wakeUser != nil {
+		close(s.wakeUser)
+		s.wakeUser = nil
+	}
 	return pending
 }
 

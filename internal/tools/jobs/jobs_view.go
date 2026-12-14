@@ -126,6 +126,13 @@ func WithPresentation(description, detail string) StartOption {
 	}
 }
 
+// WithoutCompletionNotification keeps a job's terminal event out of its
+// session's next turn. A foreground caller collects the result itself, and
+// turns notification on only if guidance promotes the still-running job.
+func WithoutCompletionNotification() StartOption {
+	return func(j *Job) { j.notifyCompletion = false }
+}
+
 func applyOptions(j *Job, opts []StartOption) {
 	for _, opt := range opts {
 		opt(j)

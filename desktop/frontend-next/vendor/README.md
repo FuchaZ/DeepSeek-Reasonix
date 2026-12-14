@@ -7,7 +7,7 @@ reviewed: 2026-11-10
 
 # Vendored packages
 
-`pnpm.overrides` in `package.json` points `redos-detector` at the tarball here, so that `pnpm install` can finish on Windows.
+The `overrides` in `pnpm-workspace.yaml` and `package.json` point `redos-detector` at the tarball here, so that `pnpm install` can finish on Windows. pnpm 11 reads only the workspace file; pnpm 10 reads both.
 
 ## Why
 
@@ -28,4 +28,4 @@ Every published `redos-detector` 6.1.x tarball contains `dist/__mocks__/package-
 
 ## When to remove it
 
-Delete the tarball, the `pnpm.overrides` entry and the test once `@a2ui/web_core` depends on a `redos-detector` that no longer ships a colon-named file, then run `pnpm install --lockfile-only`.
+Delete the tarball, both `overrides` entries and the test once `@a2ui/web_core` depends on a `redos-detector` that no longer ships a colon-named file, then run `pnpm install --lockfile-only`.

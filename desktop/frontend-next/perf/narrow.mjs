@@ -91,6 +91,22 @@ async function reachable(page) {
   }, CONTROLS);
 }
 
+// Resizing drives the rail's width transition; measure the settled frame, not one mid-transition.
+const settle = (page) =>
+  page.waitForFunction(() => {
+    const el = document.querySelector(".compose");
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const key = `${Math.round(r.left)}:${Math.round(r.width)}`;
+    const state = (window.__narrowSettle ??= { key, since: performance.now() });
+    if (state.key !== key) {
+      state.key = key;
+      state.since = performance.now();
+      return false;
+    }
+    return performance.now() - state.since >= 120;
+  }, null, { timeout: 3000 });
+
 const browser = await chromium.launch();
 
 // The fold's threshold is derived, not chosen: wherever the bar is not folded the title keeps its floor.
@@ -119,7 +135,7 @@ const browser = await chromium.launch();
   const bad = [];
   for (let room = 420; room <= 760; room += 20) {
     await page.setViewportSize({ width: room, height: 800 });
-    await page.waitForTimeout(150);
+    await settle(page);
     const lines = await page.evaluate(() => {
       const seen = [...document.querySelectorAll(".compose .row button")].filter((el) => el.getBoundingClientRect().width > 0 && el.checkVisibility());
       const mids = seen.map((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; }).sort((a, b) => a - b);

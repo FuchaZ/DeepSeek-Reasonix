@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"reasonix/internal/contract/provider"
+	"reasonix/internal/runtime/agent"
 	"reasonix/internal/state/sessionstore"
 )
 
@@ -74,6 +75,7 @@ func (s *SubagentStore) setLive(ref string, sess *sessionstore.Session) {
 	defer s.mu.Unlock()
 	if sess == nil {
 		delete(s.live, ref)
+		delete(s.steerSent, ref)
 		return
 	}
 	s.live[ref] = &liveRun{sess: sess}
@@ -86,6 +88,19 @@ func (s *SubagentStore) liveSession(ref string) *sessionstore.Session {
 		return r.sess
 	}
 	return nil
+}
+
+// attachSteerer gives a live run the agent that executes it, so the parent can
+// send guidance while it works. The entry is removed by Release.
+func (s *SubagentStore) attachSteerer(ref string, st agent.Steerer) {
+	if s == nil || ref == "" || st == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.live[ref]; r != nil {
+		r.steer = st
+	}
 }
 
 // checkOwner is the one rule for who may read a run: the conversation that

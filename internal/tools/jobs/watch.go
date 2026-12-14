@@ -179,6 +179,13 @@ func (m *Manager) WaitForSession(ctx context.Context, parentSession string, ids 
 	}
 
 	for _, j := range targets {
+		// A job that already finished is not waiting for this observer, so its
+		// result wins over a cancellation that became ready in the same instant.
+		select {
+		case <-j.done:
+			continue
+		default:
+		}
 		select {
 		case <-j.done:
 		case <-ctx.Done():
@@ -197,4 +204,35 @@ func maxInt64(a, b int64) int64 {
 		return a
 	}
 	return b
+}
+
+// WaitForSessionSignal is WaitForSession with a steer channel: closing signal
+// stops this wait without touching the jobs and reports steered. A nil signal
+// waits exactly like WaitForSession.
+func (m *Manager) WaitForSessionSignal(ctx context.Context, parentSession string, ids []string, opts WaitOptions, signal <-chan struct{}) ([]Result, WaitOutcome, bool) {
+	if signal == nil {
+		results, outcome := m.WaitForSession(ctx, parentSession, ids, opts)
+		return results, outcome, false
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type waitResult struct {
+		results []Result
+		outcome WaitOutcome
+	}
+	done := make(chan waitResult, 1)
+	go func() {
+		results, outcome := m.WaitForSession(waitCtx, parentSession, ids, opts)
+		done <- waitResult{results: results, outcome: outcome}
+	}()
+	select {
+	case got := <-done:
+		return got.results, got.outcome, false
+	case <-signal:
+		cancel()
+		got := <-done
+		// Only a cancelled wait was stopped by the guidance; one that already
+		// finished returned its results and must not be reported as incomplete.
+		return got.results, got.outcome, got.outcome == WaitCancelled
+	}
 }

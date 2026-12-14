@@ -412,7 +412,7 @@ export const CHAT: Messages = {
   "chat.show_all_places": { zh: "查看全部地点", en: "Show all places" },
   "chat.show_full_output": { zh: "显示完整输出", en: "Show full output" },
   "chat.show_in_folder": { zh: "在文件夹中显示", en: "Show in folder" },
-  "chat.show_one_line_of_opening": { zh: "在思考标题下方显示一行开头文字；思考进行中也显示，展开后隐藏。", en: "Show one line of opening text below the thinking header, including while thinking is in progress. Hidden when expanded." },
+  "chat.show_one_line_of_opening": { zh: "在思考标题下方显示一行预览；思考进行中跟随最新一行，结束后回到开头；展开后隐藏。", en: "Show one line of preview below the thinking header; it follows the newest line while thinking and returns to the opening once thinking ends. Hidden when expanded." },
   "chat.show_this_result_again_at": { zh: "把结果带到末尾", en: "Show this result again at the end" },
   "chat.showing_only_the_first_400": { zh: "仅显示前 400 个字符", en: "Showing only the first 400 characters" },
   "chat.showing_the_first_rows_rows": { zh: "只显示前 {rows} 行、{cols} 列", en: "First {rows} rows and {cols} columns only" },

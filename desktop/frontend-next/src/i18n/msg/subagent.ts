@@ -53,7 +53,7 @@ export const SUBAGENT: Messages = {
   "subagent.subagents_all_finished": { zh: "个子代理 · 都结束了", en: "subagents · all finished" },
   "subagent.subagents_running": { zh: "个子代理在跑", en: "subagents running" },
   "subagent.tab.back": { zh: "回到对话里那一组", en: "Back to its group in the conversation" },
-  "subagent.tab.read_only": { zh: "子代理的对话只读；要补充要求，在主对话里说，主会话会转达。", en: "A subagent's conversation is read-only; say anything more in the main conversation and it will be passed on." },
+  "subagent.tab.read_only": { zh: "子代理的对话只读；运行中的子代理可以由主会话转达新要求。要补充要求，在主对话里说。", en: "A subagent's conversation is read-only; the main session can pass new guidance to it while it runs. Say what you need in the main conversation." },
   "subagent.tab.stop": { zh: "停止子代理", en: "Stop subagent" },
   "subagent.tab.task": { zh: "主会话交给它的任务", en: "Task from the main session" },
   "subagent.tab.task_chars": { zh: "{n} 字 · 展开", en: "{n} chars · expand" },

@@ -25,6 +25,7 @@ func stableBootToolNames() []string {
 		"read_file",
 		"recall",
 		"send_peer_message",
+		"send_subagent_message",
 		"todo_write",
 		"use_capability",
 		"write_file",

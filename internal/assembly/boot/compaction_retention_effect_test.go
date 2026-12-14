@@ -112,10 +112,38 @@ context_window = 32000
 	if archive == "" {
 		t.Fatalf("the post-compaction request names no archive: %s", messageDigest(reqs[compacted].Messages))
 	}
-	body, err := os.ReadFile(archive)
-	if err != nil || !strings.Contains(string(body), constraint) {
-		t.Fatalf("the archive %s does not hold the constraint verbatim (%v)", archive, err)
+	if !archiveHoldsConstraint(archive, constraint, map[string]bool{}) {
+		body, err := os.ReadFile(archive)
+		t.Fatalf("the archive %s does not hold the constraint verbatim (%v):\n%s", archive, err, body)
 	}
+}
+
+// archiveHoldsConstraint follows the Archive references a fold leaves behind.
+// More than one fold can occur before the request under test, and the constraint
+// then lives in an earlier archive that the later one still names.
+func archiveHoldsConstraint(path, constraint string, seen map[string]bool) bool {
+	if path == "" || seen[path] {
+		return false
+	}
+	seen[path] = true
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	text := string(body)
+	if strings.Contains(text, constraint) {
+		return true
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		_, after, ok := strings.Cut(line, "Archive: ")
+		if !ok {
+			continue
+		}
+		if archiveHoldsConstraint(strings.TrimSpace(after), constraint, seen) {
+			return true
+		}
+	}
+	return false
 }
 
 func messageDigest(msgs []provider.Message) string {

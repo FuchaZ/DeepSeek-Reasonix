@@ -7,6 +7,13 @@
       "runtimeArgs": ["--prefix", "desktop/frontend-next", "run", "dev", "--", "--strictPort"],
       "port": 5273,
       "url": "http://localhost:5273"
+    },
+    {
+      "name": "reasonix-web",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "./cmd/reasonix", "web", "--no-open", "--auth", "none", "--addr", "127.0.0.1:8787"],
+      "port": 8787,
+      "url": "http://127.0.0.1:8787"
     }
   ]
 }
