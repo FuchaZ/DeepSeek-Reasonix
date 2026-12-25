@@ -59,32 +59,65 @@ func recordableHosts(addresses ...string) []string {
 	return out
 }
 
-// tolerantManagedFiles answers a failed load of the managed file with the
-// unreadable lines blanked out in place, so every line keeps its number, and the
-// numbers it skipped. A skipped line trusts nothing; its host is asked about again.
-// A marker line (@revoked, @cert-authority) is never skipped: losing one could turn
-// a refusal into an acceptance, so an unreadable one keeps the load failed.
-func tolerantManagedFiles(files []string, managed string) (repaired []string, skipped []int, cleanup func(), ok bool) {
-	data, err := os.ReadFile(managed)
+// managedKnownHostsRead returns the managed file's bytes and the one-based
+// numbers of its non-comment lines that the parser will not read. A skipped
+// line trusts nothing; its host is asked about again. A marker line (@revoked,
+// @cert-authority) is never skipped: losing one could turn a refusal into an
+// acceptance, so an unreadable one is an error.
+func managedKnownHostsRead(managed string) (data []byte, skipped []int, err error) {
+	data, err = os.ReadFile(managed)
 	if err != nil {
-		return nil, nil, nil, false
+		return nil, nil, err
 	}
 	dir := filepath.Dir(managed)
-	lines := bytes.Split(data, []byte("\n"))
-	for i, line := range lines {
+	for i, line := range bytes.Split(data, []byte("\n")) {
 		text := bytes.TrimSpace(line)
 		if len(text) == 0 || text[0] == '#' || readsAsKnownHosts(dir, text) {
 			continue
 		}
 		if text[0] == '@' {
-			return nil, nil, nil, false
+			return nil, nil, fmt.Errorf("known_hosts marker %s:%d cannot be parsed", managed, i+1)
 		}
 		skipped = append(skipped, i+1)
-		lines[i] = nil
 	}
-	if len(skipped) == 0 {
+	return data, skipped, nil
+}
+
+// unreadableSystemMarker keeps a corrupt marker line in a read-only known_hosts
+// file fail-closed now that x/crypto skips unreadable lines on its own.
+func unreadableSystemMarker(files []string, managed string) error {
+	for _, file := range files {
+		if file == managed {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		for i, line := range bytes.Split(data, []byte("\n")) {
+			text := bytes.TrimSpace(line)
+			if len(text) == 0 || text[0] != '@' || readsAsKnownHosts(os.TempDir(), text) {
+				continue
+			}
+			return fmt.Errorf("known_hosts marker %s:%d cannot be parsed", file, i+1)
+		}
+	}
+	return nil
+}
+
+// tolerantManagedFiles answers a failed load of the managed file with the
+// unreadable lines blanked out in place, so every line keeps its number, and
+// the numbers it skipped.
+func tolerantManagedFiles(files []string, managed string) (repaired []string, skipped []int, cleanup func(), ok bool) {
+	data, skipped, err := managedKnownHostsRead(managed)
+	if err != nil || len(skipped) == 0 {
 		return nil, nil, nil, false
 	}
+	lines := bytes.Split(data, []byte("\n"))
+	for _, line := range skipped {
+		lines[line-1] = nil
+	}
+	dir := filepath.Dir(managed)
 	f, err := os.CreateTemp(dir, filepath.Base(managed)+".repaired-*")
 	if err != nil {
 		return nil, nil, nil, false

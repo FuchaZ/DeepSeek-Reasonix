@@ -283,6 +283,23 @@ func (p *HostKeyPolicy) loadCallback() (ssh.HostKeyCallback, string, error) {
 		base, err = knownhosts.New(files...)
 		if err != nil {
 			base, err = tolerantCallback(files, managed, err)
+			if err != nil {
+				return nil, "", fmt.Errorf("load known_hosts: %w", err)
+			}
+		} else {
+			// x/crypto now skips unreadable lines on its own, so the load can
+			// succeed without the warning and marker refusal this policy
+			// promises. Re-read the files to keep both.
+			if err := unreadableSystemMarker(files, managed); err != nil {
+				return nil, "", fmt.Errorf("load known_hosts: %w", err)
+			}
+			if managed != "" {
+				_, skipped, err := managedKnownHostsRead(managed)
+				if err != nil {
+					return nil, "", fmt.Errorf("load known_hosts: %w", err)
+				}
+				warnSkippedKnownHostsLines(managed, skipped)
+			}
 		}
 		if err != nil {
 			return nil, "", fmt.Errorf("load known_hosts: %w", err)
