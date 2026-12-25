@@ -45,6 +45,8 @@ type DispatchResult struct {
 	Key     string
 	ID      string
 	Role    string
+	// Session is the durable conversation a later dispatch can continue.
+	Session string
 	// Composition names the receiving session's preset when it was rebased.
 	Composition string
 	// CompositionRebased says the receiving session runs the target's default preset.
@@ -55,11 +57,16 @@ type DispatchResult struct {
 // and writes the task into it. The host that owns the panes supplies it. A
 // non-empty role is the caller's name for the job, and the host keeps one
 // session per role rather than one per project.
-type ProjectDispatcher func(ctx context.Context, project, text, role string) (DispatchResult, error)
+type ProjectDispatcher func(ctx context.Context, request tool.DispatchRequest) (DispatchResult, error)
+
+// DispatchLister reads the durable conversations this session dispatched,
+// including those whose windows are no longer open.
+type DispatchLister func(ctx context.Context) ([]tool.DispatchedSession, error)
 
 // dispatchState is the controller's side of cross-project dispatch.
 type dispatchState struct {
 	hook    atomic.Pointer[ProjectDispatcher]
+	lister  atomic.Pointer[DispatchLister]
 	opener  atomic.Pointer[ProjectOpener]
 	session atomic.Pointer[dispatchSession]
 }
@@ -213,6 +220,15 @@ func (c *Controller) NoteDispatchedSession(child string, secret []byte, role str
 	}
 }
 
+// HasDispatchPair reports whether this controller still holds the in-memory
+// secret that lets it exchange signed dispatch messages with peer.
+func (c *Controller) HasDispatchPair(peer string) bool {
+	d := c.dispatch.sessionState()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pairs[peer] != nil
+}
+
 // DispatchRoles names, by peer key, the role each of this session's dispatches
 // was opened under. The sender's own memory is the record: a partner whose
 // pane closed still reads its name, which a live-runtime walk cannot say.
@@ -287,6 +303,12 @@ func (c *Controller) TrustOfWorkspace(root string) config.WorkspaceTrust {
 // DispatchToProject hands a task to a session in one of the user's projects,
 // its own included: the dispatch card is the gate, not a same-project rule.
 func (c *Controller) DispatchToProject(ctx context.Context, project, text, role string) (DispatchResult, error) {
+	return c.DispatchSession(ctx, tool.DispatchRequest{Project: project, Text: text, Role: role})
+}
+
+// DispatchSession hands a task to a project, continuing an exact Session when
+// one is named and otherwise reusing the sender's durable role there.
+func (c *Controller) DispatchSession(ctx context.Context, request tool.DispatchRequest) (DispatchResult, error) {
 	cfg := config.LoadForEdit(config.UserConfigPath())
 	if !cfg.PeersDispatch() {
 		return DispatchResult{}, ErrDispatchDisabled
@@ -298,15 +320,39 @@ func (c *Controller) DispatchToProject(ctx context.Context, project, text, role 
 	if hook == nil {
 		return DispatchResult{}, ErrDispatchUnavailable
 	}
-	return (*hook)(ctx, project, text, role)
+	return (*hook)(ctx, request)
 }
 
-func (d peerDirectory) DispatchToProject(ctx context.Context, project, text, role string) (tool.DispatchReceipt, error) {
-	r, err := d.c.DispatchToProject(ctx, project, text, role)
+// SetDispatchLister gives the peer listing access to this host's durable
+// dispatch records. A session without one still lists live peer sessions.
+func (c *Controller) SetDispatchLister(lister DispatchLister) {
+	if lister == nil {
+		c.dispatch.lister.Store(nil)
+		return
+	}
+	c.dispatch.lister.Store(&lister)
+}
+
+// DispatchedSessions lists this conversation's durable children when a host
+// can read them.
+func (c *Controller) DispatchedSessions(ctx context.Context) ([]tool.DispatchedSession, error) {
+	lister := c.dispatch.lister.Load()
+	if lister == nil {
+		return nil, nil
+	}
+	return (*lister)(ctx)
+}
+
+func (d peerDirectory) DispatchToProject(ctx context.Context, request tool.DispatchRequest) (tool.DispatchReceipt, error) {
+	r, err := d.c.DispatchSession(ctx, request)
 	if err != nil {
 		return tool.DispatchReceipt{}, fmtPeerError(err)
 	}
-	return tool.DispatchReceipt{Project: r.Project, Key: r.Key, ID: r.ID, Role: r.Role, Composition: r.Composition, CompositionRebased: r.CompositionRebased}, nil
+	return tool.DispatchReceipt{Project: r.Project, Key: r.Key, ID: r.ID, Role: r.Role, Session: r.Session, Composition: r.Composition, CompositionRebased: r.CompositionRebased}, nil
+}
+
+func (d peerDirectory) DispatchedSessions(ctx context.Context) ([]tool.DispatchedSession, error) {
+	return d.c.DispatchedSessions(ctx)
 }
 
 // RefreshPeers reads this session's spool now rather than at the next tick, so

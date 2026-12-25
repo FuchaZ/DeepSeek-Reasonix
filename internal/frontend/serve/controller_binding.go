@@ -7,12 +7,14 @@ import (
 )
 
 type projectBindings struct {
-	dispatch control.ProjectDispatcher
-	open     control.ProjectOpener
+	dispatch   control.ProjectDispatcher
+	dispatches control.DispatchLister
+	open       control.ProjectOpener
 }
 
 func (p projectBindings) bind(c *control.Controller) {
 	c.SetProjectDispatcher(p.dispatch)
+	c.SetDispatchLister(p.dispatches)
 	c.SetProjectOpener(p.open)
 }
 

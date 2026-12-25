@@ -14,18 +14,19 @@ type fakeDispatcher struct {
 	fakePeers
 	asked       [2]string
 	role        string
+	session     string
 	composition string
 	rebased     bool
 	err         error
 }
 
-func (f *fakeDispatcher) DispatchToProject(_ context.Context, project, text, role string) (tool.DispatchReceipt, error) {
-	f.asked = [2]string{project, text}
-	f.role = role
+func (f *fakeDispatcher) DispatchToProject(_ context.Context, req tool.DispatchRequest) (tool.DispatchReceipt, error) {
+	f.asked = [2]string{req.Project, req.Text}
+	f.role, f.session = req.Role, req.Session
 	if f.err != nil {
 		return tool.DispatchReceipt{}, f.err
 	}
-	return tool.DispatchReceipt{Project: "/work/billing", Key: "s-9", ID: "m-7", Role: role, Composition: f.composition, CompositionRebased: f.rebased}, nil
+	return tool.DispatchReceipt{Project: "/work/billing", Key: "s-9", ID: "m-7", Role: req.Role, Session: "/sessions/child.jsonl", Composition: f.composition, CompositionRebased: f.rebased}, nil
 }
 
 func dispatchTool(dir tool.PeerDirectory) tool.Tool {
@@ -106,5 +107,11 @@ func TestDispatchToolPassesTheRoleThrough(t *testing.T) {
 	}
 	if !strings.Contains(out, `"frontend"`) {
 		t.Errorf("result does not name the role: %s", out)
+	}
+
+	continued := &fakeDispatcher{}
+	_, err = dispatchTool(continued).Execute(ctx, json.RawMessage(`{"project":"alpha","text":"continue","session":"C:/sessions/child.jsonl"}`))
+	if err != nil || continued.session != "C:/sessions/child.jsonl" {
+		t.Fatalf("session continuation: err %v, session %q", err, continued.session)
 	}
 }

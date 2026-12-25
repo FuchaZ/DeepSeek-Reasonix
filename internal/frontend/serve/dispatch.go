@@ -8,19 +8,22 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"reasonix/internal/contract/agentcomposition"
 	"reasonix/internal/contract/config"
+	"reasonix/internal/contract/tool"
 	"reasonix/internal/session/control"
 	"reasonix/internal/state/sessionstore"
 )
 
-// dispatchBook remembers which pane a sender opened in which project and role,
-// so a second task to the same project and role goes to the session already
-// waiting instead of opening another. A role is what lets one project hold
-// several of a sender's sessions at once; an empty role is one per project.
+// dispatchBook is the live lookup from a sender, project and role to the pane
+// opened for it. Durable lineage in session metadata recovers that pane after
+// its window closes or the host restarts; this table only avoids scanning it
+// while the pane is already known.
 type dispatchBook struct {
 	mu       sync.Mutex
 	sessions map[dispatchKey]string
@@ -121,13 +124,43 @@ func (b *dispatchBook) setPending(from, root, role, id string) {
 // dispatcherFor is what a pane's controller calls to hand a task to another of
 // the user's projects. The controller has already checked the user's switch.
 func (h *Hub) dispatcherFor(from *Runtime) control.ProjectDispatcher {
-	return func(ctx context.Context, project, text, role string) (control.DispatchResult, error) {
-		return h.dispatchTo(ctx, from, project, text, role)
+	return func(ctx context.Context, request tool.DispatchRequest) (control.DispatchResult, error) {
+		return h.dispatchTo(ctx, from, request)
 	}
 }
 
-func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, project, text, role string) (control.DispatchResult, error) {
-	root, err := resolveDispatchProject(project, Workspaces())
+type dispatchSelection struct {
+	runtime *Runtime
+	session string
+	role    string
+}
+
+const listedDispatchLimit = 32
+
+func dispatchSenderKey(from *Runtime, sender *control.Controller) string {
+	if path := sessionstore.CanonicalSessionPath(sender.SessionPath()); path != "" {
+		return "session:" + path
+	}
+	return "runtime:" + from.ID
+}
+
+func sameSessionPath(a, b string) bool {
+	return sessionstore.CanonicalSessionPath(strings.TrimSpace(a)) ==
+		sessionstore.CanonicalSessionPath(strings.TrimSpace(b))
+}
+
+func dispatchOwner(meta sessionstore.BranchMeta, senderPath, opener string) bool {
+	if meta.DispatchDepth <= 0 {
+		return false
+	}
+	if senderPath != "" && strings.TrimSpace(meta.DispatchOpenerPath) != "" && sameSessionPath(meta.DispatchOpenerPath, senderPath) {
+		return true
+	}
+	return opener != "" && meta.DispatchOpener == opener && (senderPath == "" || strings.TrimSpace(meta.DispatchOpenerPath) == "")
+}
+
+func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, request tool.DispatchRequest) (control.DispatchResult, error) {
+	root, err := resolveDispatchProject(request.Project, Workspaces())
 	if err != nil {
 		return control.DispatchResult{}, err
 	}
@@ -135,6 +168,17 @@ func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, project, text, role
 	if !ok {
 		return control.DispatchResult{}, control.ErrDispatchNotLocal
 	}
+	senderKey := dispatchSenderKey(from, sender)
+	senderPath := sessionstore.CanonicalSessionPath(sender.SessionPath())
+	opener := sender.PeerKey()
+	role := request.Role
+
+	selection, err := h.selectDispatchTarget(senderKey, senderPath, opener, root, role, strings.TrimSpace(request.Session))
+	if err != nil {
+		return control.DispatchResult{}, err
+	}
+	role = selection.role
+
 	// This session's own project opens a second session; the person's answer on
 	// the dispatch card allows it, the same as for any other project.
 	own := sameFolder(root, sender.WorkspaceRoot())
@@ -146,12 +190,14 @@ func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, project, text, role
 		case config.PeersCrossProjectNever:
 			return control.DispatchResult{}, projectError(control.ErrDispatchCrossProject, root)
 		case config.PeersCrossProjectPaired:
-			if h.runtimeByID(h.dispatch.get(from.ID, root, role)) == nil && h.runtimeByID(h.dispatch.getPending(from.ID, root, role)) == nil {
+			pending := h.runtimeByID(h.dispatch.getPending(senderKey, root, role)) != nil
+			if selection.runtime == nil && selection.session == "" && !pending {
 				return control.DispatchResult{}, projectError(control.ErrDispatchCrossProject, root)
 			}
 		}
 	}
-	target := h.runtimeByID(h.dispatch.get(from.ID, root, role))
+
+	target := selection.runtime
 	var secret []byte
 	// A reused pane in another project also runs that project's preset; the
 	// note must reach the model on the second task, not only the first.
@@ -160,14 +206,14 @@ func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, project, text, role
 		if sender.TrustOfWorkspace(root) == config.WorkspaceTrustDeclined {
 			return control.DispatchResult{}, projectError(control.ErrDispatchUntrusted, root)
 		}
-		waiting := h.runtimeByID(h.dispatch.getPending(from.ID, root, role)) != nil
-		if limit := config.LoadForEdit(config.UserConfigPath()).PeersMaxDispatchedSessions(); !waiting && limit > 0 && h.liveDispatched(from.ID) >= limit {
+		waiting := selection.session == "" && h.runtimeByID(h.dispatch.getPending(senderKey, root, role)) != nil
+		if limit := config.LoadForEdit(config.UserConfigPath()).PeersMaxDispatchedSessions(); !waiting && limit > 0 && h.liveDispatched(from) >= limit {
 			return control.DispatchResult{}, control.ErrDispatchLimit
 		}
 		if secret, err = newPairSecret(); err != nil {
 			return control.DispatchResult{}, control.NewDispatchFailure(err)
 		}
-		if target, rebased, err = h.openDispatchSession(ctx, from, sender, root, role, secret); err != nil {
+		if target, rebased, err = h.openDispatchSession(ctx, from, sender, root, role, selection.session, secret); err != nil {
 			return control.DispatchResult{}, err
 		}
 	}
@@ -179,23 +225,123 @@ func (h *Hub) dispatchTo(ctx context.Context, from *Runtime, project, text, role
 	if key == "" {
 		return control.DispatchResult{}, control.NewDispatchFailure(errors.New("the new session did not publish itself"))
 	}
+	// Boot restoration keeps the lineage and depth but cannot carry a secret.
+	// Re-pair both sides before the first new message, so a reopened child
+	// authenticates as the same dispatch instead of asking its user for a card.
+	if !sender.HasDispatchPair(key) || !targetCtrl.HasDispatchPair(opener) {
+		if len(secret) == 0 {
+			if secret, err = newPairSecret(); err != nil {
+				return control.DispatchResult{}, control.NewDispatchFailure(err)
+			}
+		}
+		targetCtrl.MarkOpenedByDispatch(opener, secret, sender.DispatchDepth()+1)
+	}
 	sender.NoteDispatchedSession(key, secret, role)
-	receipt, err := sender.SendPeerMessage(key, text)
+	targetCtrl.NotePeerPurpose(role)
+	targetPath := targetCtrl.SessionPath()
+	if targetPath != "" {
+		if err := sessionstore.UpdateBranchMeta(targetPath, false, func(m *sessionstore.BranchMeta) error {
+			m.DispatchDepth, m.DispatchOpener, m.DispatchOpenerPath, m.DispatchRole = sender.DispatchDepth()+1, opener, sender.SessionPath(), role
+			return nil
+		}); err != nil {
+			slog.Warn("dispatch: could not record the session's durable lineage", "err", err)
+		}
+	}
+	receipt, err := sender.SendPeerMessage(key, request.Text)
 	if err != nil {
 		return control.DispatchResult{}, err
 	}
 	// The record the sidebar's hover card reads: the sender's own path is the
 	// key, so the card answers for a session that has no pane open.
-	if tp := targetCtrl.SessionPath(); tp != "" {
-		h.dispatch.noteThread(sender.SessionPath(), role, tp, key)
+	if targetPath != "" {
+		h.dispatch.noteThread(sender.SessionPath(), role, targetPath, key)
 	}
-	result := control.DispatchResult{Project: root, Key: key, ID: receipt.ID, Role: role, CompositionRebased: rebased}
+	h.dispatch.set(senderKey, root, role, target.ID)
+	result := control.DispatchResult{Project: root, Key: key, ID: receipt.ID, Role: role, Session: targetPath, CompositionRebased: rebased}
 	if rebased {
 		if summary := targetCtrl.CompositionSummary(); summary != nil {
 			result.Composition = summary.Name
 		}
 	}
 	return result, nil
+}
+
+func (h *Hub) selectDispatchTarget(senderKey, senderPath, opener, root, role, session string) (dispatchSelection, error) {
+	if session != "" {
+		path, err := dispatchSessionPath(root, session)
+		if err != nil {
+			return dispatchSelection{}, control.NewDispatchFailure(err)
+		}
+		meta, ok, err := sessionstore.LoadBranchMeta(path)
+		if err != nil || !ok || meta.Superseded || !dispatchOwner(meta, senderPath, opener) {
+			return dispatchSelection{}, control.NewDispatchFailure(errors.New("that dispatched conversation is not available to this sender; no new session was opened"))
+		}
+		selectedRole := meta.DispatchRole
+		if selectedRole == "" {
+			selectedRole = role
+		}
+		return dispatchSelection{runtime: h.findSession(path), session: path, role: selectedRole}, nil
+	}
+
+	if target := h.runtimeByID(h.dispatch.get(senderKey, root, role)); target != nil {
+		path := ""
+		if c, ok := target.Server.Controller().(*control.Controller); ok {
+			path = c.SessionPath()
+		}
+		return dispatchSelection{runtime: target, session: path, role: role}, nil
+	}
+	path, storedRole, ok, err := h.storedDispatchTarget(root, senderPath, opener, role)
+	if err != nil {
+		return dispatchSelection{}, control.NewDispatchFailure(err)
+	}
+	if !ok {
+		return dispatchSelection{role: role}, nil
+	}
+	return dispatchSelection{runtime: h.findSession(path), session: path, role: storedRole}, nil
+}
+
+func (h *Hub) storedDispatchTarget(root, senderPath, opener, role string) (string, string, bool, error) {
+	rows, err := sessionstore.ListSessionOrder(SessionDirFor(root))
+	if err != nil {
+		return "", "", false, err
+	}
+	var (
+		path     string
+		bestAt   time.Time
+		bestRank string
+	)
+	for _, row := range rows {
+		if row.DispatchDepth <= 0 || row.DispatchRole != role || !dispatchOwner(sessionstore.BranchMeta{
+			DispatchDepth: row.DispatchDepth, DispatchOpener: row.DispatchOpener, DispatchOpenerPath: row.DispatchOpenerPath,
+		}, senderPath, opener) {
+			continue
+		}
+		// A child whose transcript the user deleted is gone; a fresh task for
+		// the same role opens a new child instead of failing forever.
+		if info, err := os.Stat(row.Path); err != nil || info.IsDir() {
+			continue
+		}
+		if path == "" || row.CreatedAt.After(bestAt) || row.CreatedAt.Equal(bestAt) && row.Path > bestRank {
+			path, bestAt, bestRank = row.Path, row.CreatedAt, row.Path
+		}
+	}
+	return path, role, path != "", nil
+}
+
+func dispatchSessionPath(root, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || !filepath.IsAbs(ref) {
+		return "", errors.New("the dispatch session reference must be the absolute session path returned by dispatch_to_project or list_peers")
+	}
+	path := filepath.Clean(ref)
+	dir := sessionstore.CanonicalSessionPath(SessionDirFor(root))
+	if sessionstore.CanonicalSessionPath(filepath.Dir(path)) != dir {
+		return "", errors.New("that dispatch session reference is not in the requested project's session folder")
+	}
+	if info, err := os.Stat(path); err != nil || info.IsDir() {
+		return "", errors.New("that dispatched conversation no longer exists; no new session was opened")
+	}
+	return path, nil
 }
 
 // newPairSecret makes the secret one dispatch pairing signs its messages with.
@@ -206,12 +352,12 @@ func newPairSecret() ([]byte, error) {
 	return secret, err
 }
 
-// openDispatchSession opens a fresh pane in root, or takes back one an earlier
-// dispatch left waiting for the user's trust answer. A cross-project dispatch
-// runs under the target project's default preset — the sender's composition is
-// bound to its workspace and is not carried. A folder the user declined is
-// never opened for someone else's task; an undecided one is trusted by naming.
-func (h *Hub) openDispatchSession(ctx context.Context, from *Runtime, sender *control.Controller, root, role string, secret []byte) (*Runtime, bool, error) {
+// openDispatchSession opens a fresh pane in root, reopens the exact resumed
+// session, or takes back one an earlier dispatch left waiting for trust. A
+// cross-project fresh pane runs the target project's default preset; a reopened
+// session keeps its own saved composition. A folder the user declined is never
+// opened for someone else's task; an undecided one is trusted by naming.
+func (h *Hub) openDispatchSession(ctx context.Context, from *Runtime, sender *control.Controller, root, role, sessionPath string, secret []byte) (*Runtime, bool, error) {
 	binding := sender.CompositionBinding()
 	rebased := !sameFolder(root, sender.WorkspaceRoot())
 	if rebased {
@@ -222,12 +368,24 @@ func (h *Hub) openDispatchSession(ctx context.Context, from *Runtime, sender *co
 		open = h.openBound
 	}
 	grant := sender.DispatchGrant()
-	req := OpenRequest{Root: root, Model: grant.Model}
-	if rebased {
-		req.AgentComposition = "default"
-	}
-	target := h.runtimeByID(h.dispatch.getPending(from.ID, root, role))
-	if target == nil {
+	senderKey := dispatchSenderKey(from, sender)
+	var target *Runtime
+	req := OpenRequest{Root: root}
+	if sessionPath == "" {
+		req.Model = grant.Model
+		if rebased {
+			req.AgentComposition = "default"
+		}
+		target = h.runtimeByID(h.dispatch.getPending(senderKey, root, role))
+		if target == nil {
+			var err error
+			if target, err = open(ctx, req, binding); err != nil {
+				return nil, rebased, control.NewDispatchFailure(err)
+			}
+		}
+	} else {
+		req.SessionPath = sessionPath
+		binding = nil
 		var err error
 		if target, err = open(ctx, req, binding); err != nil {
 			return nil, rebased, control.NewDispatchFailure(err)
@@ -245,7 +403,7 @@ func (h *Hub) openDispatchSession(ctx context.Context, from *Runtime, sender *co
 		return nil, rebased, projectError(control.ErrDispatchUntrusted, root)
 	default:
 		if err := ctrl.DecideWorkspaceTrust(config.WorkspaceTrusted); err != nil {
-			h.dispatch.setPending(from.ID, root, role, target.ID)
+			h.dispatch.setPending(senderKey, root, role, target.ID)
 			return nil, rebased, projectError(control.ErrDispatchAwaitingTrust, root)
 		}
 	}
@@ -254,18 +412,16 @@ func (h *Hub) openDispatchSession(ctx context.Context, from *Runtime, sender *co
 	depth := sender.DispatchDepth() + 1
 	ctrl.MarkOpenedByDispatch(opener, secret, depth)
 	ctrl.NotePeerPurpose(role)
-	path := sessionstore.NewSessionPath(SessionDirFor(root), "dispatch")
-	ctrl.SetFreshSessionPath(path)
-	if err := sessionstore.UpdateBranchMeta(path, false, func(m *sessionstore.BranchMeta) error {
-		m.DispatchDepth, m.DispatchOpener, m.DispatchOpenerPath = depth, opener, sender.SessionPath()
-		return nil
-	}); err != nil {
-		slog.Warn("dispatch: could not record the session's dispatch depth", "err", err)
+	path := sessionPath
+	if path == "" {
+		path = sessionstore.NewSessionPath(SessionDirFor(root), "dispatch")
+		ctrl.SetFreshSessionPath(path)
+	} else if !sameSessionPath(ctrl.SessionPath(), path) {
+		return nil, rebased, control.NewDispatchFailure(errors.New("the requested dispatched conversation reopened as a different session"))
 	}
-	if role != "" {
+	if sessionPath == "" && role != "" {
 		h.nameDispatchPaneAfterRole(ctrl, root, role)
 	}
-	h.dispatch.set(from.ID, root, role, target.ID)
 	return target, rebased, nil
 }
 
@@ -291,16 +447,114 @@ func projectError(sentinel error, root string) error {
 	return fmt.Errorf("%w (project %q)", sentinel, filepath.Base(root))
 }
 
-// liveDispatched counts the panes from opened for its dispatches, waiting for a
-// trust answer or not, that are still open; a pane the user closed no longer counts against the ceiling.
-func (h *Hub) liveDispatched(from string) int {
-	n := 0
-	for _, id := range h.dispatch.targets(from) {
+// liveDispatched counts the panes from opened for its dispatches that are
+// still open. The durable lineage catches panes a restarted host has not yet
+// put back into its in-memory role book, and the book still covers a pane
+// waiting for its trust answer before it has a session path.
+func (h *Hub) liveDispatched(from *Runtime) int {
+	sender, ok := from.Server.Controller().(*control.Controller)
+	if !ok {
+		return 0
+	}
+	senderKey := dispatchSenderKey(from, sender)
+	senderPath := sessionstore.CanonicalSessionPath(sender.SessionPath())
+	seen := map[string]bool{}
+	for _, id := range h.dispatch.targets(senderKey) {
 		if h.runtimeByID(id) != nil {
-			n++
+			seen[id] = true
 		}
 	}
-	return n
+	for _, rt := range h.localRuntimes() {
+		ctrl, ok := rt.Server.Controller().(*control.Controller)
+		if !ok {
+			continue
+		}
+		path := ctrl.SessionPath()
+		if path == "" {
+			continue
+		}
+		meta, ok, err := sessionstore.LoadBranchMeta(path)
+		if err == nil && ok && dispatchOwner(meta, senderPath, sender.PeerKey()) {
+			seen[rt.ID] = true
+		}
+	}
+	return len(seen)
+}
+
+// dispatchListerFor reads the persisted children of one conversation across
+// the user's projects, so a model can recover a child after its window or its
+// provider context has gone away.
+func (h *Hub) dispatchListerFor(from *Runtime) control.DispatchLister {
+	return func(_ context.Context) ([]tool.DispatchedSession, error) {
+		sender, ok := from.Server.Controller().(*control.Controller)
+		if !ok {
+			return nil, control.ErrDispatchNotLocal
+		}
+		senderPath := sessionstore.CanonicalSessionPath(sender.SessionPath())
+		if senderPath == "" {
+			return nil, nil
+		}
+		roots := append([]string{sender.WorkspaceRoot()}, Workspaces()...)
+		seenDir := map[string]bool{}
+		type listed struct {
+			session tool.DispatchedSession
+			active  time.Time
+		}
+		var rows []listed
+		for _, root := range roots {
+			dir := sessionstore.CanonicalSessionPath(SessionDirFor(root))
+			if dir == "" || seenDir[dir] || !dirExists(root) {
+				continue
+			}
+			seenDir[dir] = true
+			ordered, err := sessionstore.ListSessionOrder(SessionDirFor(root))
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range ordered {
+				meta := sessionstore.BranchMeta{
+					DispatchDepth: row.DispatchDepth, DispatchOpener: row.DispatchOpener,
+					DispatchOpenerPath: row.DispatchOpenerPath,
+				}
+				if !dispatchOwner(meta, senderPath, sender.PeerKey()) {
+					continue
+				}
+				title := strings.TrimSpace(row.CustomTitle)
+				if title == "" {
+					title = strings.TrimSpace(row.TopicTitle)
+				}
+				if title == "" {
+					title = strings.TrimSuffix(filepath.Base(row.Path), ".jsonl")
+				}
+				busy := false
+				if rt := h.findSession(row.Path); rt != nil {
+					if ctrl, ok := rt.Server.Controller().(*control.Controller); ok {
+						busy = ctrl.Running()
+					}
+				}
+				rows = append(rows, listed{
+					session: tool.DispatchedSession{
+						Session: row.Path, Project: root, Title: title, Role: row.DispatchRole, Busy: busy, Archived: row.Archived,
+					},
+					active: row.LastActivityAt,
+				})
+			}
+		}
+		sort.SliceStable(rows, func(i, j int) bool {
+			if rows[i].active.Equal(rows[j].active) {
+				return rows[i].session.Session > rows[j].session.Session
+			}
+			return rows[i].active.After(rows[j].active)
+		})
+		if len(rows) > listedDispatchLimit {
+			rows = rows[:listedDispatchLimit]
+		}
+		out := make([]tool.DispatchedSession, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, row.session)
+		}
+		return out, nil
+	}
 }
 
 func (h *Hub) runtimeByID(id string) *Runtime {

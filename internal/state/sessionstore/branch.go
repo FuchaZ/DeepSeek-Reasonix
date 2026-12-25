@@ -30,12 +30,14 @@ type BranchMeta struct {
 	WorkspaceRoot string    `json:"workspace_root,omitempty"`
 	// DispatchDepth is how many dispatches deep this session is; 0 for one the person opened.
 	DispatchDepth int `json:"dispatch_depth,omitempty"`
-	// DispatchOpener is the sender's peer key; DispatchOpenerPath is its transcript path.
+	// DispatchOpener is the sender's stable peer key; DispatchOpenerPath is its transcript path.
 	DispatchOpener     string `json:"dispatch_opener,omitempty"`
 	DispatchOpenerPath string `json:"dispatch_opener_path,omitempty"`
-	TopicID            string `json:"topic_id,omitempty"`
-	TopicTitle         string `json:"topic_title,omitempty"`
-	CustomTitle        string `json:"custom_title,omitempty"`
+	// DispatchRole is the sender's durable name for this child job.
+	DispatchRole string `json:"dispatch_role,omitempty"`
+	TopicID      string `json:"topic_id,omitempty"`
+	TopicTitle   string `json:"topic_title,omitempty"`
+	CustomTitle  string `json:"custom_title,omitempty"`
 	// Archived removes a finished conversation from the everyday session list
 	// without moving or deleting its transcript. Keeping this as metadata makes
 	// archive/unarchive atomic and preserves every sidecar needed to resume it.

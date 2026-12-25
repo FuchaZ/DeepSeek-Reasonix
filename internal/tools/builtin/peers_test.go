@@ -29,6 +29,15 @@ func (f *fakePeers) PeerMessageState(string) (tool.PeerMessageState, bool) {
 	return f.state, true
 }
 
+type fakePeersWithDispatches struct {
+	fakePeers
+	dispatches []tool.DispatchedSession
+}
+
+func (f *fakePeersWithDispatches) DispatchedSessions(context.Context) ([]tool.DispatchedSession, error) {
+	return f.dispatches, nil
+}
+
 func peerToolsFor(link *tool.PeerLink) (list, send tool.Tool) {
 	tools := PeerTools(link)
 	return tools[0], tools[1]
@@ -60,6 +69,27 @@ func TestPeerToolsListAndSendThroughTheBoundDirectory(t *testing.T) {
 	got, err := send.Execute(context.Background(), json.RawMessage(`{"to":"notes/docs","text":"hello"}`))
 	if err != nil || !strings.Contains(got, "m-1") || len(fake.sent) != 1 || fake.sent[0] != "notes/docs|hello|" {
 		t.Fatalf("send = %q, %v, sent %v", got, err, fake.sent)
+	}
+}
+
+func TestPeerListingIncludesRecoverableDispatchedChildren(t *testing.T) {
+	link := &tool.PeerLink{}
+	link.Bind(&fakePeersWithDispatches{
+		fakePeers: fakePeers{peers: []tool.PeerView{{Key: "s-1", Title: "docs", Project: "notes"}}},
+		dispatches: []tool.DispatchedSession{{
+			Session: "/work/billing/sessions/child.jsonl", Project: "/work/billing",
+			Title: "researcher", Role: "research", Archived: true,
+		}},
+	})
+	list, _ := peerToolsFor(link)
+	out, err := list.Execute(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Dispatched conversations", "researcher", "project=billing", "role=research", "archived", "child.jsonl"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dispatch listing lacks %q: %s", want, out)
+		}
 	}
 }
 

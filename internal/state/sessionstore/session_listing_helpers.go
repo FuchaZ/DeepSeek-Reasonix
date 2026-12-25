@@ -36,10 +36,11 @@ type SessionInfo struct {
 	RecoveryDigest string
 	ParentID       string
 	RecoveryRootID string
-	// DispatchDepth, DispatchOpener and its path are the dispatch lineage; zero/empty for one the person opened.
+	// DispatchDepth, DispatchOpener, its path and role are the dispatch lineage; zero/empty for one the person opened.
 	DispatchDepth      int
 	DispatchOpener     string
 	DispatchOpenerPath string
+	DispatchRole       string
 }
 
 // SessionOrderInfo is the lightweight sidecar/mtime ordering record shared by
@@ -67,10 +68,11 @@ type SessionOrderInfo struct {
 	RecoveryDigest string
 	ParentID       string
 	RecoveryRootID string
-	// DispatchDepth, DispatchOpener and its path are the dispatch lineage; zero/empty for one the person opened.
+	// DispatchDepth, DispatchOpener, its path and role are the dispatch lineage; zero/empty for one the person opened.
 	DispatchDepth      int
 	DispatchOpener     string
 	DispatchOpenerPath string
+	DispatchRole       string
 	// Turns and Preview are the cached listing fields from the sidecar; SchemaVersion
 	// >= BranchMetaCountsVersion means they were recorded from content and can
 	// be trusted (even Turns == 0). ListSessions uses them to skip the whole-file decode.
@@ -112,6 +114,7 @@ func sessionInfoFromOrder(session SessionOrderInfo, preview string, turns int, c
 		DispatchDepth:      session.DispatchDepth,
 		DispatchOpener:     session.DispatchOpener,
 		DispatchOpenerPath: session.DispatchOpenerPath,
+		DispatchRole:       session.DispatchRole,
 	}
 }
 

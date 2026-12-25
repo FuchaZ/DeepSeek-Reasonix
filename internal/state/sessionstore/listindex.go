@@ -17,7 +17,7 @@ const listIndexName = ".list-index.json"
 // listIndexFormat changes whenever SessionOrderInfo or the way a row is read
 // from the files changes, so an index written by another build is not trusted.
 // TestListIndexFormatTracksTheRowShape holds it to the row's shape.
-const listIndexFormat = 6
+const listIndexFormat = 7
 
 // listIndexMin is the folder size from which an index is kept. The sidebar
 // re-reads every folder on each refresh, so a folder worth more than a handful

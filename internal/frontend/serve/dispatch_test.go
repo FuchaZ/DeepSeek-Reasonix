@@ -43,18 +43,33 @@ func newDispatchFixture(t *testing.T, userFile string) *dispatchFixture {
 		}
 	}
 	f := &dispatchFixture{t: t, hub: NewHub(HubOptions{}), peersDir: filepath.Join(home, "peers"), home: home}
+	f.installOpen()
+	return f
+}
+
+func (f *dispatchFixture) installOpen() {
 	f.hub.dispatch.open = func(_ context.Context, req OpenRequest, binding *agentcomposition.Binding) (*Runtime, error) {
 		f.opened++
 		f.requests = append(f.requests, req)
 		f.bindings = append(f.bindings, binding)
-		rt := f.adopt(req.Root, "")
+		rt := f.adopt(req.Root, req.SessionPath)
 		if f.startMode != "" {
 			rt.Server.Controller().(*control.Controller).SetToolApprovalMode(f.startMode)
 		}
 		rt.Server.Controller().(*control.Controller).SetPlanMode(f.startPlan)
 		return rt, nil
 	}
-	return f
+}
+
+func (f *dispatchFixture) restartHub() {
+	f.t.Helper()
+	for _, rt := range f.hub.localRuntimes() {
+		if err := f.hub.Close(rt.ID); err != nil {
+			f.t.Fatalf("close runtime before restart: %v", err)
+		}
+	}
+	f.hub = NewHub(HubOptions{})
+	f.installOpen()
 }
 
 // adopt puts a peers-enabled session of root into the hub; path "" leaves it
@@ -380,7 +395,7 @@ func TestADispatchedSessionRecordsItsDepthForAReopen(t *testing.T) {
 	f := newDispatchFixture(t, dispatchOn)
 	f.project("billing", true)
 	sender := f.sender(f.project("alpha", true))
-	got, err := sender.DispatchToProject(t.Context(), "billing", "task", "")
+	got, err := sender.DispatchToProject(t.Context(), "billing", "task", "researcher")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,8 +404,8 @@ func TestADispatchedSessionRecordsItsDepthForAReopen(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("child meta: ok=%v err=%v", ok, err)
 	}
-	if meta.DispatchDepth != 1 || meta.DispatchOpener != sender.PeerKey() || meta.DispatchOpenerPath != sender.SessionPath() {
-		t.Fatalf("meta depth/opener/path = %d/%q/%q, want 1/%q/%q", meta.DispatchDepth, meta.DispatchOpener, meta.DispatchOpenerPath, sender.PeerKey(), sender.SessionPath())
+	if meta.DispatchDepth != 1 || meta.DispatchOpener != sender.PeerKey() || meta.DispatchOpenerPath != sender.SessionPath() || meta.DispatchRole != "researcher" {
+		t.Fatalf("meta depth/opener/path/role = %d/%q/%q/%q, want 1/%q/%q/researcher", meta.DispatchDepth, meta.DispatchOpener, meta.DispatchOpenerPath, meta.DispatchRole, sender.PeerKey(), sender.SessionPath())
 	}
 }
 

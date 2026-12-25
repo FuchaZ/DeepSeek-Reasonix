@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,22 +23,19 @@ type listPeers struct{ link *tool.PeerLink }
 
 func (*listPeers) Name() string { return "list_peers" }
 func (*listPeers) Description() string {
-	return "List the other Reasonix sessions on this machine that are listening for messages. Use the name or key it prints as the target of send_peer_message. A row marked busy is in the middle of a turn: its side reads your message at its next model request, not when the whole turn ends. A row named role= is a session a dispatch opened to do that job."
+	return "List the other Reasonix sessions on this machine that are listening for messages, and the conversations this session dispatched that can be resumed. Use a live row's name or key with send_peer_message. A busy live row is in the middle of a turn and reads your message at its next model request. A role= row is a dispatch. Dispatched conversations also appear when their window is closed, with session=; continue one by passing that value as session to dispatch_to_project instead of creating another child."
 }
 func (*listPeers) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
 }
 func (*listPeers) ReadOnly() bool { return true }
 
-func (t *listPeers) Execute(_ context.Context, _ json.RawMessage) (string, error) {
+func (t *listPeers) Execute(ctx context.Context, _ json.RawMessage) (string, error) {
 	dir, ok := t.link.Directory()
 	if !ok {
 		return "peer.disabled: messages between sessions are not available in this session", nil
 	}
 	peers := dir.Peers()
-	if len(peers) == 0 {
-		return "No other session on this machine is listening.", nil
-	}
 	var b strings.Builder
 	for _, p := range peers {
 		name := p.Title
@@ -52,6 +50,40 @@ func (t *listPeers) Execute(_ context.Context, _ json.RawMessage) (string, error
 			fmt.Fprintf(&b, "\trole=%s", p.Purpose)
 		}
 		b.WriteString("\n")
+	}
+	if lister, ok := dir.(tool.DispatchLister); ok {
+		dispatched, err := lister.DispatchedSessions(ctx)
+		if err != nil {
+			return "", fmt.Errorf("list dispatched sessions: %w", err)
+		}
+		if len(dispatched) > 0 {
+			if b.Len() > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString("Dispatched conversations from this session:\n")
+			for _, d := range dispatched {
+				title := strings.Join(strings.Fields(d.Title), " ")
+				role := strings.Join(strings.Fields(d.Role), " ")
+				project := d.Project
+				if base := filepath.Base(project); base != "" && base != "." {
+					project = base
+				}
+				fmt.Fprintf(&b, "%s\tproject=%s\tsession=%q", title, project, d.Session)
+				if role != "" {
+					fmt.Fprintf(&b, "\trole=%s", role)
+				}
+				if d.Busy {
+					b.WriteString("\tbusy")
+				}
+				if d.Archived {
+					b.WriteString("\tarchived")
+				}
+				b.WriteString("\n")
+			}
+		}
+	}
+	if b.Len() == 0 {
+		return "No other session on this machine is listening.", nil
 	}
 	return b.String(), nil
 }

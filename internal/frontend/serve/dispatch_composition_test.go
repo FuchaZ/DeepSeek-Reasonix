@@ -29,7 +29,7 @@ func TestDispatchKeepsTheExactCompositionAndUsesTheTargetDefaultElsewhere(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, rebased, err := f.hub.openDispatchSession(t.Context(), rt, ctrl, root, "", []byte("pair")); err != nil || rebased {
+	if _, rebased, err := f.hub.openDispatchSession(t.Context(), rt, ctrl, root, "", "", []byte("pair")); err != nil || rebased {
 		t.Fatalf("same-workspace dispatch = %v, rebased %v; want the exact composition", err, rebased)
 	}
 	got := f.bindings[0]
@@ -38,7 +38,7 @@ func TestDispatchKeepsTheExactCompositionAndUsesTheTargetDefaultElsewhere(t *tes
 	}
 
 	opened := f.opened
-	if _, rebased, err := f.hub.openDispatchSession(t.Context(), rt, ctrl, other, "", []byte("pair")); err != nil || !rebased {
+	if _, rebased, err := f.hub.openDispatchSession(t.Context(), rt, ctrl, other, "", "", []byte("pair")); err != nil || !rebased {
 		t.Fatalf("cross-workspace dispatch = %v, rebased %v; want the target's default", err, rebased)
 	}
 	if f.opened != opened+1 {

@@ -140,6 +140,7 @@ func orderInfoOf(full string, e fs.DirEntry) (SessionOrderInfo, bool) {
 	row.DispatchDepth = meta.DispatchDepth
 	row.DispatchOpener = meta.DispatchOpener
 	row.DispatchOpenerPath = meta.DispatchOpenerPath
+	row.DispatchRole = meta.DispatchRole
 	row.Turns = meta.Turns
 	row.Preview = meta.Preview
 	row.SchemaVersion = meta.SchemaVersion

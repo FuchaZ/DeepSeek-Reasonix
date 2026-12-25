@@ -43,17 +43,46 @@ type DispatchReceipt struct {
 	Key     string
 	ID      string
 	Role    string
+	// Session is the durable conversation a later dispatch can continue.
+	Session string
 	// Composition names the receiving session's preset when it was rebased.
 	Composition string
 	// CompositionRebased says the receiving session runs the target's default preset.
 	CompositionRebased bool
 }
 
+// DispatchRequest is one task handed to a session in another project. Session
+// names an exact earlier dispatch to continue; an empty Session reuses the
+// caller's existing role in that project, or opens one when none exists.
+type DispatchRequest struct {
+	Project string
+	Text    string
+	Role    string
+	Session string
+}
+
+// DispatchedSession is an earlier dispatch this conversation can resume,
+// including one whose window is no longer open.
+type DispatchedSession struct {
+	Session  string
+	Project  string
+	Title    string
+	Role     string
+	Busy     bool
+	Archived bool
+}
+
 // ProjectDispatcher is what the dispatch tool asks of the session that owns it:
 // hand a task to a session in one of the user's projects, its own included — the
-// dispatch card is the gate. A non-empty role keeps several sessions apart.
+// dispatch card is the gate. A role keeps several jobs apart.
 type ProjectDispatcher interface {
-	DispatchToProject(ctx context.Context, project, text, role string) (DispatchReceipt, error)
+	DispatchToProject(ctx context.Context, request DispatchRequest) (DispatchReceipt, error)
+}
+
+// DispatchLister is what the peer listing asks when its host can recover the
+// durable dispatches made by this conversation.
+type DispatchLister interface {
+	DispatchedSessions(ctx context.Context) ([]DispatchedSession, error)
 }
 
 // OpenedProject is what became of one folder the model asked to have opened.

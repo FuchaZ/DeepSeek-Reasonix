@@ -184,7 +184,7 @@
   },
   {
     "Name": "dispatch_to_project",
-    "Description": "Hand a task to a session in one of the user's projects: name the project (its folder name or full path, as the user has it in their project list) and write what that session should do. A session is opened there if none of yours is already waiting. Pass role to keep several sessions in the same project apart: each role gets its own window, and a second task to the same role goes to the window already waiting rather than opening another. Without a role, one task per project is the rule; this session's own project is allowed like any other, with the dispatch card as the yes. The user's dispatch switch is their consent: the receiving session's model reads the task at once, labelled as coming from you, and it works under permissions no wider than yours. A project the user has not trusted is refused. It is for passing a task and its context, not a way to write into that project yourself. You get the receiving session's key. When that session finishes the task, its final answer comes back to you on its own, labelled as data from that session; it can also write to you with send_peer_message. Do not include secrets.",
+    "Description": "Hand a task to a session in one of the user's projects: name the project (its folder name or full path, as the user has it in their project list) and write what that session should do. Same sender, project and role continue the same durable child conversation, reopening it after its window was closed or after a restart; without a role there is one durable conversation per project. To find a role's child again, use list_peers. To continue one exact child, pass session from a previous result or list_peers; if that session is gone the call is refused and opens nothing. Give a deliberately separate child a different role. This session's own project is allowed like any other, with the dispatch card as the yes. The user's dispatch switch is their consent: the receiving session's model reads the task at once, labelled as coming from you, and it works under permissions no wider than yours. A project the user has not trusted is refused. It is for passing a task and its context, not a way to write into that project yourself. You get the receiving session's key and session reference. When that session finishes the task, its final answer comes back to you on its own, labelled as data from that session; it can also write to you with send_peer_message. Do not include secrets.",
     "ReadOnly": false,
     "Schema": {
       "additionalProperties": false,
@@ -194,7 +194,11 @@
           "type": "string"
         },
         "role": {
-          "description": "Optional. A short name for the job this session is being opened to do, such as frontend or reviewer. It keeps several sessions in one project apart; the same role reuses the session already waiting.",
+          "description": "Optional durable job name, such as frontend or reviewer. The same sender, project and role continue the same child conversation; a different role opens a separate child.",
+          "type": "string"
+        },
+        "session": {
+          "description": "Optional exact child reference from an earlier dispatch_to_project result or list_peers. Continues only that conversation; a missing or unavailable session is refused and never replaced by a new one.",
           "type": "string"
         },
         "text": {
@@ -255,7 +259,7 @@
   },
   {
     "Name": "list_peers",
-    "Description": "List the other Reasonix sessions on this machine that are listening for messages. Use the name or key it prints as the target of send_peer_message. A row marked busy is in the middle of a turn: its side reads your message at its next model request, not when the whole turn ends. A row named role= is a session a dispatch opened to do that job.",
+    "Description": "List the other Reasonix sessions on this machine that are listening for messages, and the conversations this session dispatched that can be resumed. Use a live row's name or key with send_peer_message. A busy live row is in the middle of a turn and reads your message at its next model request. A role= row is a dispatch. Dispatched conversations also appear when their window is closed, with session=; continue one by passing that value as session to dispatch_to_project instead of creating another child.",
     "ReadOnly": true,
     "Schema": {
       "additionalProperties": false,

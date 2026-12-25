@@ -13,6 +13,7 @@ import (
 	"reasonix/internal/contract/config"
 	"reasonix/internal/contract/event"
 	"reasonix/internal/contract/provider"
+	"reasonix/internal/contract/tool"
 	"reasonix/internal/safety/permission"
 	"reasonix/internal/session/control"
 	"reasonix/internal/state/peermail"
@@ -249,11 +250,11 @@ func TestEffectDispatchToProjectAsksBeforeOpeningTheWindow(t *testing.T) {
 	s := buildConsentSession(t, control.ToolApprovalAuto, "dispatch_to_project", string(args))
 	var mu sync.Mutex
 	var dispatched []string
-	fake := func(_ context.Context, proj, body, role string) (control.DispatchResult, error) {
+	fake := func(_ context.Context, req tool.DispatchRequest) (control.DispatchResult, error) {
 		mu.Lock()
-		dispatched = append(dispatched, proj+"|"+body+"|"+role)
+		dispatched = append(dispatched, req.Project+"|"+req.Text+"|"+req.Role)
 		mu.Unlock()
-		return control.DispatchResult{Project: proj, Key: "k", ID: "s-00000000000000dd", Role: role}, nil
+		return control.DispatchResult{Project: req.Project, Key: "k", ID: "s-00000000000000dd", Role: req.Role}, nil
 	}
 	s.setDispatch(fake)
 
