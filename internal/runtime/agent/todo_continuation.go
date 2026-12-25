@@ -42,6 +42,12 @@ func backgroundJobContinuationMessage() string {
 // owesTodoContinuation reports whether the host should keep a turn going
 // because the model stopped after work with an unfinished task list.
 func (a *Agent) owesTodoContinuation(state *turnRuntime) bool {
+	// A successful await_user is the model handing the open list back to the
+	// user. Continuing it here would talk over the hand-back the user has yet
+	// to answer; the controller's timeout is the only host continuation.
+	if _, gated := a.UserGate(); gated {
+		return false
+	}
 	return state.didWork && !state.graceRound && !a.PlanningPhase() &&
 		state.todoContinuations < maxTodoContinuations && a.hasIncompleteCanonicalCriteria()
 }

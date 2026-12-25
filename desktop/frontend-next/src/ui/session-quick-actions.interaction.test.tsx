@@ -89,7 +89,7 @@ it("waits for an idle pane to close before deleting and reloading", async () => 
   onClose.mockImplementation(() => new Promise<void>((resolve) => { closed = resolve; }));
   await userEvent.click(trash());
   await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "删除" }));
-  expect(onClose).toHaveBeenCalledWith(["r1"]);
+  expect(onClose).toHaveBeenCalledWith(["r1"], false);
   expect(removeSession).not.toHaveBeenCalled();
   closed();
   await waitFor(() => expect(removeSession).toHaveBeenCalledExactlyOnceWith(PATH));

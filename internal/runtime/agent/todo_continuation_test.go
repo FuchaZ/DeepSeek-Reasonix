@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"reasonix/internal/contract/event"
@@ -47,13 +48,15 @@ func TestTodoContinuationRequiresToolWorkAndAnUnfinishedList(t *testing.T) {
 		todos []evidence.TodoItem
 		plan  bool
 		maxed bool
+		gated bool
 		want  bool
 	}{
-		{"after work", true, unfinished, false, false, true},
-		{"without work", false, unfinished, false, false, false},
-		{"completed list", true, completed, false, false, false},
-		{"planning phase", true, unfinished, true, false, false},
-		{"cap reached", true, unfinished, false, true, false},
+		{name: "after work", work: true, todos: unfinished, want: true},
+		{name: "without work", todos: unfinished},
+		{name: "completed list", work: true, todos: completed},
+		{name: "planning phase", work: true, todos: unfinished, plan: true},
+		{name: "cap reached", work: true, todos: unfinished, maxed: true},
+		{name: "handed back to user", work: true, todos: unfinished, gated: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,6 +68,9 @@ func TestTodoContinuationRequiresToolWorkAndAnUnfinishedList(t *testing.T) {
 			}
 			if tc.maxed {
 				state.todoContinuations = maxTodoContinuations
+			}
+			if tc.gated {
+				a.task.ledger.Record(evidence.ReceiptFromToolCall("await_user", json.RawMessage(`{"need":"your view"}`), true, evidence.ToolFacts{ReadOnly: true}))
 			}
 			if got := a.owesTodoContinuation(state); got != tc.want {
 				t.Fatalf("owesTodoContinuation = %t, want %t", got, tc.want)
