@@ -75,24 +75,57 @@ describe("adding a workspace", () => {
   describe("the folder that was just added", () => {
     const added = { root: "/srv/project", name: "project", remembered: true, sessions: [] };
 
-    it("is handed to the owner once the tree has been re-read, whichever way it was chosen", async () => {
+    it("is staged and opened as soon as the kernel confirms it while the tree refreshes behind it", async () => {
       const order: string[] = [];
+      let finishReload!: () => void;
       const picked = hub(async () => "/srv/project", undefined, vi.fn(async () => added));
       const onAdded = vi.fn(async () => { order.push("opened"); });
-      const reload = vi.fn(async () => { order.push("reloaded"); });
-      const { result } = renderHook(() => useAddWorkspace(picked, reload, vi.fn(), onAdded));
+      const onConfirmed = vi.fn(() => { order.push("confirmed"); });
+      const reload = vi.fn(() => new Promise<void>((resolve) => { finishReload = resolve; }));
+      const { result } = renderHook(() => useAddWorkspace(picked, reload, vi.fn(), onAdded, onConfirmed));
 
       act(() => result.current.add());
       await waitFor(() => expect(onAdded).toHaveBeenCalledWith(added));
-      expect(order).toEqual(["reloaded", "opened"]);
+      expect(reload).toHaveBeenCalledOnce();
+      expect(order).toEqual(["confirmed", "opened"]);
+      await act(async () => finishReload());
+    });
 
+    it("stages and opens a typed path without waiting for the tree refresh", async () => {
       const typed = hub(async () => null, async () => ({ pickFolder: false, addWorkspace: true }), vi.fn(async () => added));
       const again = vi.fn(async () => undefined);
-      const second = renderHook(() => useAddWorkspace(typed, vi.fn(), vi.fn(), again));
+      const confirmed = vi.fn();
+      let finishReload!: () => void;
+      const reload = vi.fn(() => new Promise<void>((resolve) => { finishReload = resolve; }));
+      const second = renderHook(() => useAddWorkspace(typed, reload, vi.fn(), again, confirmed));
       act(() => second.result.current.add());
       await waitFor(() => expect(second.result.current.pathOpen).toBe(true));
-      act(() => second.result.current.addPath("/srv/project"));
+      await waitFor(() => expect(second.result.current.busy).toBe(false));
+      await act(async () => second.result.current.addPath("/srv/project"));
+      expect(confirmed).toHaveBeenCalledWith(added);
       await waitFor(() => expect(again).toHaveBeenCalledWith(added));
+      expect(reload).toHaveBeenCalledOnce();
+      await act(async () => finishReload());
+    });
+
+    it("stages a blank project before the refresh and reports a failed background refresh", async () => {
+      const failure = new Error("tree unavailable");
+      const port = hub(async () => null, async () => ({ pickFolder: false, addWorkspace: true }), vi.fn(async () => added));
+      const onConfirmed = vi.fn();
+      const fail = vi.fn();
+      const { result } = renderHook(() => useAddWorkspace(
+        port,
+        vi.fn(async () => { throw failure; }),
+        fail,
+        undefined,
+        onConfirmed,
+      ));
+
+      let workspace!: unknown;
+      await act(async () => { workspace = await result.current.addNamed("blank", "/srv"); });
+      expect(workspace).toBe(added);
+      expect(onConfirmed).toHaveBeenCalledWith(added);
+      await waitFor(() => expect(fail).toHaveBeenCalledWith(failure));
     });
 
     it("is not opened when the add was refused, and a refused open is reported", async () => {

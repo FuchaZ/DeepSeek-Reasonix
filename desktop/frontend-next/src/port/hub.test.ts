@@ -66,6 +66,17 @@ it("reads a project by the name the user gave it, on both tree owners", async ()
   } finally { vi.unstubAllGlobals(); }
 });
 
+it("reads a just-added project by its display name before the next tree read", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => jsonAnswer(200, {
+    root: "/w/raw", name: "raw", displayName: "外设驱动", remembered: true, sessions: [],
+  })));
+  try {
+    const row = await new SseHub().addWorkspace("/w/raw");
+    expect(row.name).toBe("外设驱动");
+    expect(row.root).toBe("/w/raw");
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("carries the same global recent-page query to local and remote tree owners", async () => {
   const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
   vi.stubGlobal("fetch", fetch);

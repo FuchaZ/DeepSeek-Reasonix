@@ -459,7 +459,10 @@ func (h *Hub) addWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	writeJSON(w, treeWorkspace{Root: dir, Name: fileutil.RootName(dir), Sessions: []treeSession{}})
+	writeJSON(w, treeWorkspace{
+		Root: dir, Name: fileutil.RootName(dir), DisplayName: workspaceDisplayName(dir),
+		Remembered: true, WorkspaceRoots: []string{dir}, Sessions: []treeSession{},
+	})
 }
 
 // removeWorkspace drops a folder from the sidebar and archives what it held.

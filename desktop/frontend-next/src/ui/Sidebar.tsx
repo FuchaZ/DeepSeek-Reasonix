@@ -72,12 +72,14 @@ interface Props {
   onNew?: () => Promise<void>;
   onOpenRemote: (host: string, workspace?: string, sessionPath?: string) => Promise<void>;
   onFocusPane: (id: string) => void;
-  onClosePanes: (ids: string[]) => Promise<void>;
+  onClosePanes: (ids: string[], refreshTree?: boolean) => Promise<void>;
   onPause: (runtimeId: string) => void;
   onBranch?: (runtimeId: string, name: string) => Promise<void>;
   onArchive: (path: string, archived: boolean, runtimeId?: string) => Promise<void>;
   onArchiveMany?: (paths: string[], archived: boolean, runtimeIds: string[]) => Promise<string[]>;
   onRename: (path: string, title: string, mode?: "inline" | "dialog") => void;
+  hideWorkspace?: (root: string) => () => void;
+  hideSession?: (path: string) => () => void;
   onCollapse: () => void;
   wallet: string;
   /** How many scheduled runs exist, printed beside 定时运行. */
@@ -135,6 +137,8 @@ export function Sidebar({
   onArchive,
   onArchiveMany,
   onRename,
+  hideWorkspace,
+  hideSession,
   onCollapse,
   wallet,
   schedules,
@@ -370,6 +374,8 @@ export function Sidebar({
         onArchiveMany={onArchiveMany}
         onRename={onRename}
         onError={onError}
+        hideWorkspace={hideWorkspace}
+        hideSession={hideSession}
         adder={workspacesAdder}
       >
         {remoteHosts}

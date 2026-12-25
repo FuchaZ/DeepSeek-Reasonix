@@ -6,6 +6,7 @@ import "./testkit";
 import { Workspaces } from "./Workspaces";
 import { MockHub } from "../port/mock_hub";
 import type { HubPort, RuntimeView, TreeWorkspace } from "../port/hub";
+import { useState } from "react";
 
 afterEach(cleanup);
 
@@ -32,30 +33,51 @@ function draw(over: { runtimes?: RuntimeView[]; workspaces?: TreeWorkspace[] } =
   const reload = vi.fn().mockResolvedValue(undefined);
   const onError = vi.fn();
   const onRename = vi.fn();
+  const hideSession = vi.fn();
+  const rollback = vi.fn();
+  function View({ workspaces }: { workspaces: TreeWorkspace[] }) {
+    const [hidden, setHidden] = useState<Set<string>>(new Set());
+    const shown = workspaces.map((ws) => ({ ...ws, sessions: ws.sessions.filter((session) => !hidden.has(session.path)) }));
+    return (
+      <Workspaces
+        hub={hub}
+        tree={shown}
+        treeRead
+        runtimes={over.runtimes ?? []}
+        active=""
+        folded={new Set()}
+        onFold={() => {}}
+        reload={reload}
+        onOpen={onOpen}
+        onFocus={() => {}}
+        onClose={onClose}
+        liveIds={() => []}
+        runs={{}}
+        onRename={onRename}
+        onError={onError}
+        hideSession={(path) => {
+          hideSession(path);
+          setHidden((current) => new Set(current).add(path));
+          return () => {
+            rollback(path);
+            setHidden((current) => {
+              const next = new Set(current);
+              next.delete(path);
+              return next;
+            });
+          };
+        }}
+        adder={{ add: () => {}, close: () => {}, at: null } as never}
+      />
+    );
+  }
   const view = (workspaces: TreeWorkspace[]) => (
-    <Workspaces
-      hub={hub}
-      tree={workspaces}
-      treeRead
-      runtimes={over.runtimes ?? []}
-      active=""
-      folded={new Set()}
-      onFold={() => {}}
-      reload={reload}
-      onOpen={onOpen}
-      onFocus={() => {}}
-      onClose={onClose}
-      liveIds={() => []}
-      runs={{}}
-      onRename={onRename}
-      onError={onError}
-      adder={{ add: () => {}, close: () => {}, at: null } as never}
-    />
+    <View workspaces={workspaces} />
   );
   const { rerender } = render(view(over.workspaces ?? tree()));
   // What the kernel lists after a write: the tree the next reload brings back.
   const relist = (workspaces: TreeWorkspace[]) => rerender(view(workspaces));
-  return { removeSession, renameSession, autoNameSession, onClose, reload, onError, onRename, onOpen, relist };
+  return { removeSession, renameSession, autoNameSession, onClose, hideSession, rollback, reload, onError, onRename, onOpen, relist };
 }
 
 it("projects each open session's run state onto its own row", () => {
@@ -106,6 +128,29 @@ describe("deleting a conversation from the rail", () => {
     expect(reload).toHaveBeenCalled();
   });
 
+  it("removes the row before waiting for the pane and puts it back when the kernel refuses", async () => {
+    let finishClose!: () => void;
+    const { removeSession, onClose, hideSession, rollback, onError } = draw({
+      runtimes: [{ id: "r1", base: "", root: "/w", name: "w", sessionPath: SESSION }],
+      workspaces: tree({
+        sessions: [{ path: SESSION, name: "20260901-120000", title: "open here", runtimeId: "r1" }],
+      }),
+    });
+    onClose.mockImplementationOnce(() => new Promise<void>((resolve) => { finishClose = resolve; }));
+    removeSession.mockRejectedValueOnce(new Error("still held"));
+
+    await userEvent.click(await trash());
+    await userEvent.click(confirmGo());
+    expect(hideSession).toHaveBeenCalledWith(SESSION);
+    expect(screen.queryByRole("treeitem", { name: /open here/ })).toBeNull();
+    expect(removeSession).not.toHaveBeenCalled();
+
+    await Promise.resolve(finishClose());
+    await vi.waitFor(() => expect(onError).toHaveBeenCalled());
+    expect(rollback).toHaveBeenCalledWith(SESSION);
+    expect(screen.getByRole("treeitem", { name: /open here/ })).toBeTruthy();
+  });
+
   it("deletes nothing when the question is dismissed", async () => {
     const { removeSession } = draw();
     await userEvent.click(await trash());
@@ -134,7 +179,7 @@ describe("deleting a conversation from the rail", () => {
     await userEvent.click(await trash());
     await userEvent.click(confirmGo());
     expect(order).toEqual(["close", "remove"]);
-    expect(onClose).toHaveBeenCalledWith(["r1"]);
+    expect(onClose).toHaveBeenCalledWith(["r1"], false);
   });
 });
 

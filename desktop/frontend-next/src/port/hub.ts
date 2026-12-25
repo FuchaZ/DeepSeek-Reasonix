@@ -449,7 +449,7 @@ export class SseHub implements HubPort {
   }
 
   addWorkspace(path: string, name?: string) {
-    return this.post<TreeWorkspace>("/tree/workspaces", { path, name: name ?? "" });
+    return this.post<TreeWorkspace>("/tree/workspaces", { path, name: name ?? "" }).then((row) => readByDisplayName([row])[0]!);
   }
 
   async revealWorkspace(path: string) {

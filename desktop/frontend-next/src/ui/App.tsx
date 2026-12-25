@@ -103,7 +103,7 @@ export function App({ hub }: { hub: HubPort }) {
   const [panesRead, setPanesRead] = useState(false);
   const [active, setActive] = useState(savedActivePane);
   const treeWindow = useTreeWindow();
-  const { tree, treeRead, answered, readTree, reloadTree, retryTree } = useTreeRead(hub, treeWindow);
+  const { tree, treeRead, answered, readTree, reloadTree, retryTree, showWorkspace, hideWorkspace, hideSession } = useTreeRead(hub, treeWindow);
   // Null until asked, and null again where this kernel refuses remote panes —
   // which is what keeps the section out of a browser rather than drawing a
   // heading over a feature that cannot work there.
@@ -202,7 +202,8 @@ export function App({ hub }: { hub: HubPort }) {
   // Panes and tree move together: opening a session marks its row live, closing
   // one hands the row back.
   const readPanes = useMemo(() => paneReader(() => hub.runtimes()), [hub]);
-  const reloadPanes = useCallback(async () => {
+  const reloadPanes = useCallback(async (refreshTree = true) => {
+    const treeRead = refreshTree ? reloadTree() : Promise.resolve();
     const list = await readPanes(); if (!list) return;
     // Setup and the welcome are read through a pane's port. With none open
     // there is nothing to ask, and waiting on them would leave the window
@@ -214,8 +215,8 @@ export function App({ hub }: { hub: HubPort }) {
     setRuntimes((cur) => keepSame(cur, list));
     setPanesRead(true);
     setActive((cur) => (list.some((rt) => rt.id === cur) ? cur : (list[0]?.id ?? "")));
-    await reloadTree();
-    void reloadRemoteTrees();
+    await treeRead;
+    if (refreshTree) void reloadRemoteTrees();
   }, [hub, readPanes, reloadTree, reloadRemoteTrees]);
   const refreshPanes = useMemo(() => singleFlight(reloadPanes), [reloadPanes]);
 
@@ -357,7 +358,7 @@ export function App({ hub }: { hub: HubPort }) {
   const openPeerSession = useCallback((path: string) => void openPane({ sessionPath: path }).catch(fail), [openPane, fail]);
 
   const openFromSidebar = useSidebarOpen<PaneView>(runtimes, openPane, focusPane, setViewRequests, "flow");
-  const adder = useAddWorkspace(hub, reloadTree, fail, useCallback((workspace) => openPaneRef.current({ root: workspace.root }).then(() => undefined), []));
+  const adder = useAddWorkspace(hub, reloadTree, fail, useCallback((workspace) => openPaneRef.current({ root: workspace.root }).then(() => undefined), []), showWorkspace);
   const { focusFor, openProject, openSettings, openFeedback, openSessionFor } = usePaneCallbacks({
     focusPane, setRail, addFolder: () => adder.add(), showPrefs, setFeedback, runtimes, openPane, fail,
   });
@@ -508,7 +509,7 @@ export function App({ hub }: { hub: HubPort }) {
     port: activePort, setup, welcomed, setSetup, setWelcomed, reloadPanes,
     project: {
       pick: async () => (await hub.pickFolder()) || null,
-      add: async (dir) => { const workspace = await hub.addWorkspace(dir); await reloadTree(); await openPane({ root: workspace.root }); },
+      add: async (dir) => { const workspace = await hub.addWorkspace(dir); showWorkspace(workspace); void reloadTree(); await openPane({ root: workspace.root }); },
     },
   });
 
@@ -622,6 +623,8 @@ export function App({ hub }: { hub: HubPort }) {
           onArchive={archiveSession}
           onArchiveMany={archiveSessions}
           onRename={renameSession}
+          hideWorkspace={hideWorkspace}
+          hideSession={hideSession}
           onCollapse={() => setRail(false)}
           wallet={report.wallet}
           schedules={schedules}

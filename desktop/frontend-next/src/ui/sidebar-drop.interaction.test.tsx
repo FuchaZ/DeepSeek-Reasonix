@@ -31,13 +31,15 @@ function draw(collapsed = false) {
   const reload = vi.fn(async () => {});
   function Harness() {
     const [error, setError] = useState("");
-    const adder = useAddWorkspace(hub, reload, (e) => setError(String(e)), (workspace) => open({ root: workspace.root }));
+    const [rows, setRows] = useState<TreeWorkspace[]>([]);
+    const confirmed = vi.fn((workspace: TreeWorkspace) => { setRows([workspace]); });
+    const adder = useAddWorkspace(hub, reload, (e) => setError(String(e)), (workspace) => open({ root: workspace.root }), confirmed);
     return <>
       {error && <div role="alert">{error}</div>}
       <Sidebar
         onFiles={vi.fn()}
         onView={vi.fn()}
-        hub={hub} collapsed={collapsed} navShown={false} paging={NO_PAGING} tree={[]} treeRead runtimes={[]} runs={{}} active="remote-pane"
+        hub={hub} collapsed={collapsed} navShown={false} paging={NO_PAGING} tree={rows} treeRead runtimes={[]} runs={{}} active="remote-pane"
         activeWorkspace={undefined} liveIds={() => []} pinned={new Set()} onPin={() => {}}
         remotes={null} remoteTrees={{}} reloadRemotes={async () => {}} reloadRemoteTrees={async () => {}}
         readRemoteTree={async () => {}} reloadTree={reload} adder={adder} onOpen={open} onOpenRemote={remote}
@@ -60,14 +62,19 @@ function drop(paths: string[], files = [new File([], "project")]) {
   });
 }
 
-it("adds the dropped folder and opens the kernel's canonical root after refreshing the tree", async () => {
+it("adds the dropped folder, shows it at once, and opens the kernel's canonical root while the tree refreshes", async () => {
   const { add, pick, remote, open, reload } = draw();
+  let finishReload!: () => void;
+  reload.mockImplementationOnce(() => new Promise<void>((resolve) => { finishReload = resolve; }));
   drop(["/work/alias"]);
+  expect(await screen.findByRole("treeitem", { name: /project/ })).toBeTruthy();
   await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith({ root: folder.root }));
   expect(add).toHaveBeenCalledExactlyOnceWith("/work/alias");
   expect(reload).toHaveBeenCalledOnce();
   expect(add.mock.invocationCallOrder[0]).toBeLessThan(reload.mock.invocationCallOrder[0]);
   expect(reload.mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[0]);
+  expect(open).toHaveBeenCalled();
+  await act(async () => finishReload());
   expect(pick).not.toHaveBeenCalled();
   expect(remote).not.toHaveBeenCalled();
 });
@@ -138,16 +145,16 @@ it("reports a failed open after adding the folder, then allows the next drop", a
   expect(add).toHaveBeenCalledTimes(2);
 });
 
-it("waits for the refreshed tree before selecting and reports a failed refresh", async () => {
+it("keeps the confirmed project and reports a failed background refresh", async () => {
   const { open, reload } = draw();
   let fail!: (error: Error) => void;
   reload.mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
   drop([folder.root]);
   await waitFor(() => expect(reload).toHaveBeenCalledOnce());
-  expect(open).not.toHaveBeenCalled();
+  await waitFor(() => expect(open).toHaveBeenCalledOnce());
   await act(async () => fail(new Error("tree unavailable")));
   expect((await screen.findByRole("alert")).textContent).toContain("tree unavailable");
-  expect(open).not.toHaveBeenCalled();
+  expect(screen.getByRole("treeitem", { name: /project/ })).toBeTruthy();
 });
 
 it("shows a folder-drop hint only while hovering a visible, idle sidebar", async () => {

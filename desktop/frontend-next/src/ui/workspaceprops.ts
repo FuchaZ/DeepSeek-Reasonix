@@ -3,6 +3,7 @@ import type { HubPort, RuntimeView, TreeWorkspace } from "../port/hub";
 import type { SubagentRun } from "../port/subagent";
 import type { Adder } from "./addws";
 import type { SessionScope } from "./sessionScope";
+import type { TreeOverlay } from "./useTreeRead";
 import type { TreePaging, TreeView } from "./treewindow";
 
 // What the project tree is handed by the window. It lives beside the view rather
@@ -36,7 +37,7 @@ export interface WorkspacesProps {
   // Opens a conversation's sub-agent run in that conversation's pane.
   onOpenSubagent?: (parent: string, run: SubagentRun) => void;
   onFocus: (id: string) => void;
-  onClose: (ids: string[]) => Promise<void>;
+  onClose: (ids: string[], refreshTree?: boolean) => Promise<void>;
   // Which of these panes are mid-turn. A callback rather than a prop: run state
   // changes constantly and this is only ever asked at confirmation time.
   liveIds: (ids: string[]) => string[];
@@ -52,6 +53,8 @@ export interface WorkspacesProps {
   onArchiveMany?: (paths: string[], archived: boolean, runtimeIds: string[]) => Promise<string[]>;
   onRename: (path: string, title: string, mode?: "inline" | "dialog") => void;
   onError: (e: unknown) => void;
+  hideWorkspace?: TreeOverlay["hideWorkspace"];
+  hideSession?: TreeOverlay["hideSession"];
   // 打开项目这个动作归 App —— 首启那条横幅按的是同一个它。
   adder: Adder;
   // Remote projects share the same tree and keyboard navigation as local ones.

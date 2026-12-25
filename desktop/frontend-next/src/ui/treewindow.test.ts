@@ -5,9 +5,9 @@ import { treeQuery } from "../port/hub";
 import { atCap, TREE_MAX, TREE_PAGE, unloaded, useTreeWindow } from "./treewindow";
 
 describe("the tree window", () => {
-  it("asks for one page of every folder until one is opened up", async () => {
+  it("starts in the sidebar's resting active view and asks for one page of every folder", async () => {
     const { result } = renderHook(() => useTreeWindow());
-    expect(result.current.current()).toEqual({ limit: TREE_PAGE, limits: {}, scope: "", q: "" });
+    expect(result.current.current()).toEqual({ limit: TREE_PAGE, limits: {}, scope: "active", q: "" });
     await result.current.grow("/a", async () => {});
     await result.current.grow("/a", async () => {});
     expect(result.current.current().limits).toEqual({ "/a": TREE_PAGE * 3 });

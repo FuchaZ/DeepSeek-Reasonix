@@ -1,14 +1,34 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "./testkit";
 import { App } from "./App";
 import { MockHub } from "../port/mock_hub";
+import type { RuntimeView, TreeWorkspace } from "../port/hub";
 
 afterEach(cleanup);
 
 describe("adding a project from the sidebar", () => {
+  it("starts the first tree read beside the pane read and asks for the resting view once", async () => {
+    const hub = new MockHub();
+    let finishTree!: (rows: TreeWorkspace[]) => void;
+    let finishPanes!: (rows: RuntimeView[]) => void;
+    const tree = vi.spyOn(hub, "tree").mockImplementationOnce(() => new Promise((resolve) => { finishTree = resolve; }));
+    const runtimes = vi.spyOn(hub, "runtimes").mockImplementationOnce(() => new Promise((resolve) => { finishPanes = resolve; }));
+    render(<App hub={hub} />);
+
+    await waitFor(() => expect(tree).toHaveBeenCalledTimes(1));
+    expect(runtimes).toHaveBeenCalledTimes(1);
+    expect(tree).toHaveBeenCalledWith(expect.objectContaining({ scope: "active" }));
+    await act(async () => {});
+    expect(tree).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishPanes([]);
+      finishTree([]);
+    });
+  });
+
   it("selects it and opens a new session in it, without sending anything", async () => {
     const user = userEvent.setup();
     const hub = new MockHub();

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,25 @@ import (
 
 	"reasonix/internal/base/testenv"
 )
+
+func TestAddedWorkspaceResponseIsItsSidebarRow(t *testing.T) {
+	t.Setenv("REASONIX_HOME", testenv.TempDir(t))
+	root := testenv.TempDir(t)
+	srv := httptest.NewServer(operatorHandler(NewHub(HubOptions{})))
+	defer srv.Close()
+
+	resp := postJSON(t, srv.URL+"/tree/workspaces", map[string]string{"path": root})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("add workspace status = %d, want 200", resp.StatusCode)
+	}
+	var row treeWorkspace
+	if err := json.NewDecoder(resp.Body).Decode(&row); err != nil {
+		t.Fatalf("decode added workspace: %v", err)
+	}
+	if row.Root != root || !row.Remembered || row.Sessions == nil {
+		t.Fatalf("added workspace = %+v, want its complete sidebar row", row)
+	}
+}
 
 func TestWorkspaceDisplayNameReachesTheTree(t *testing.T) {
 	t.Setenv("REASONIX_HOME", testenv.TempDir(t))

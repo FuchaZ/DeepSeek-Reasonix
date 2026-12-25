@@ -29,7 +29,7 @@ export const NO_PAGING: TreePaging = { more: async () => {}, view: () => {} };
 export function useTreeWindow() {
   return useMemo(() => {
     let wanted: Record<string, number> = {};
-    let looking: TreeView = { scope: "", q: "" };
+    let looking: TreeView = { scope: "active", q: "" };
     return {
       current: (): TreeWindow => ({ limit: TREE_PAGE, limits: wanted, scope: looking.scope, q: looking.q }),
       async grow(root: string, read: () => Promise<void>) {

@@ -26,13 +26,15 @@ function draw(rows = sessions, scope: "all" | "archived" = "all", folded = new S
   const onError = vi.fn();
   const add = vi.fn();
   const reload = vi.fn().mockResolvedValue(undefined);
+  const hideSession = vi.fn((_: string) => vi.fn());
   let live: string[] = [];
   const props = { hub: hub as never, tree: [{ root: "/w", name: "Project", sessions: rows }] as TreeWorkspace[],
     treeRead: true, runtimes: [{ id: "r1" }] as never, active: "r1", folded, onFold: vi.fn(), reload,
     onOpen, onFocus, onClose, liveIds: (ids: string[]) => ids.filter((id) => live.includes(id)), runs: {},
-    scope, onArchive, onArchiveMany, onRename: vi.fn(), onError, adder: { add, close: vi.fn(), at: null } as never };
+    scope, onArchive, onArchiveMany, onRename: vi.fn(), onError, hideSession,
+    adder: { add, close: vi.fn(), at: null } as never };
   const view = render(<RailSearch><Workspaces {...props} /></RailSearch>);
-  return { hub, onArchive, onArchiveMany, onClose, onOpen, onFocus, onError, reload, add,
+  return { hub, onArchive, onArchiveMany, onClose, onOpen, onFocus, onError, hideSession, reload, add,
     live: (ids: string[]) => { live = ids; view.rerender(<RailSearch><Workspaces {...props}
       runs={Object.fromEntries(ids.map((id) => [id, { run: "running", live: true }]))} /></RailSearch>); },
     update: (tree: TreeWorkspace[]) => { props.tree = tree; view.rerender(<RailSearch><Workspaces {...props} /></RailSearch>); },
@@ -126,10 +128,30 @@ it("confirms the selected names before deletion and lets Escape cancel without a
   await userEvent.click(screen.getByRole("button", { name: "删除所选会话" }));
   await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "删除" }));
   await waitFor(() => expect(pane.hub.removeSessions).toHaveBeenCalledTimes(1));
-  expect(pane.onClose).toHaveBeenCalledWith(["r1"]);
+  expect(pane.onClose).toHaveBeenCalledWith(["r1"], false);
   expect(pane.onClose.mock.invocationCallOrder[0]).toBeLessThan(pane.hub.removeSessions.mock.invocationCallOrder[0]!);
   expect(pane.hub.removeSessions).toHaveBeenCalledWith(["/sessions/a.jsonl", "/sessions/b.jsonl"]);
   expect(pane.reload).toHaveBeenCalledTimes(1);
+});
+
+it("hides selected rows before waiting for their panes and restores them on refusal", async () => {
+  const pane = draw();
+  let finishClose!: () => void;
+  const kept = [vi.fn(), vi.fn()];
+  let next = 0;
+  pane.onClose.mockImplementationOnce(() => new Promise<void>((resolve) => { finishClose = resolve; }));
+  pane.hideSession.mockImplementation(() => kept[next++]!);
+  pane.hub.removeSessions.mockRejectedValueOnce(new Error("still held"));
+  await selectAll();
+  await userEvent.click(screen.getByRole("button", { name: "删除所选会话" }));
+  await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "删除" }));
+
+  expect(pane.hideSession.mock.calls.map((call) => call[0])).toEqual(["/sessions/a.jsonl", "/sessions/b.jsonl"]);
+  expect(pane.hub.removeSessions).not.toHaveBeenCalled();
+
+  finishClose();
+  await waitFor(() => expect(pane.onError).toHaveBeenCalled());
+  kept.forEach((undo) => expect(undo).toHaveBeenCalledOnce());
 });
 
 it("keeps failed rows selected while removing successful rows from the batch", async () => {

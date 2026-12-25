@@ -51,7 +51,7 @@ import { SessionArchiveAction, SessionMoreAction, SessionPinAction } from "./Ses
 import { useSessionMutation, type SessionMutation } from "./useSessionMutation";
 import { allFolded, GROUP_DRAG_KIND, parentOf, projectFoldRoots, rowLabel, SESSION_DRAG_KIND } from "./workspaceTree";
 
-function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active, folded, reload, retry, paging = NO_PAGING, previewLimit = Infinity, onFold, onFoldAll, opening = "", onOpen, onOpenSubagent, onFocus, onClose, liveIds, listedIds = liveIds, runs, scope = "all", pinned = new Set(), onPin = () => {}, onPause = () => {}, onBranch, onArchive = async () => {}, onArchiveMany = async () => [], onRename, onError, adder, children, hasOtherRows }: WorkspacesProps) {
+function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active, folded, reload, retry, paging = NO_PAGING, previewLimit = Infinity, onFold, onFoldAll, opening = "", onOpen, onOpenSubagent, onFocus, onClose, liveIds, listedIds = liveIds, runs, scope = "all", pinned = new Set(), onPin = () => {}, onPause = () => {}, onBranch, onArchive = async () => {}, onArchiveMany = async () => [], onRename, onError, hideWorkspace = () => () => {}, hideSession = () => () => {}, adder, children, hasOtherRows }: WorkspacesProps) {
   const [busy, setBusy] = useState("");
   const [confirm, setConfirm] = useState("");
   // The project whose folder an open just found gone: the question is asked about it, not about a removal chosen from the menu.
@@ -236,12 +236,15 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
     }
     setConfirm("");
     setGone("");
+    const undo = hideWorkspace(ws.root);
     try {
       await removeWorkspaceNow(ws);
-      await reload();
     } catch (e) {
+      undo();
       onError(e);
+      return;
     }
+    try { await reload(); } catch (e) { onError(e); }
   };
 
   useEffect(() => {
@@ -279,17 +282,24 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
     const after = asked ? rows.findIndex((el) => asked.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) : -1;
     const heir = after >= 0 ? rows[after] : rows[rows.length - 1];
     setConfirm("");
+    const undo = hideSession(session.path);
     try {
       // An idle pane is closed and waited on, since its runtime holds the
       // transcript's lease until it is down. A running one is left for the
       // kernel to refuse: a delete never stops work in progress.
       const runtimeId = runtimeIdOf(session);
-      if (runtimeId && liveIds([runtimeId]).length === 0) await onClose([runtimeId]);
+      if (runtimeId && liveIds([runtimeId]).length === 0) await onClose([runtimeId], false);
       // A plain delete keeps copies that hold content the conversation lacks; taking
       // them along removes each first, so a refused copy leaves the conversation in place.
       if (withCopies) for (const copy of session.copies ?? []) await hub.removeSession(copy.path);
       await hub.removeSession(session.path);
       clearDraftForSession("", session.path);
+    } catch (e) {
+      undo();
+      onError(e);
+      return;
+    }
+    try {
       await reload();
       if (document.activeElement && document.activeElement !== document.body) return;
       (heir?.isConnected ? heir : treeKeys.ref.current?.querySelector<HTMLElement>('[role="treeitem"]'))?.focus();
@@ -1051,7 +1061,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
           </button>
         </div>, document.body)}
       {blankOpen && createPortal(
-        <BlankProjectDialog adder={adder} onDone={async () => { await reload(); }}
+        <BlankProjectDialog adder={adder} onDone={() => {}}
           onClose={() => setBlankOpen(false)} onError={onError} />, document.body)}
       {renameFor && <RenameProjectDialog root={renameFor.root} name={renameFor.name}
         onName={(name) => setRenameFor({ ...renameFor, name })}
@@ -1082,7 +1092,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
           target?.focus();
         }}
         onBusy={(pending) => { setBusy(pending ? "batch" : ""); if (pending) { setSessionMenu(""); setEditing(""); setConfirm(""); } }}
-        onClose={onClose} onArchiveMany={onArchiveMany} autoRoot={tree.find((w) => w.auto)?.root}
+        onClose={onClose} onArchiveMany={onArchiveMany} autoRoot={tree.find((w) => w.auto)?.root} hideSession={hideSession}
         liveIds={liveIds} reload={reload} onError={onError} />
     </>
   );

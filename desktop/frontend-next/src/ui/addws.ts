@@ -21,12 +21,14 @@ const LEGACY_CAPABILITIES: HostCapabilities = { pickFolder: true, addWorkspace: 
 
 /** useAddWorkspace is the one implementation of "open a project", so the
  *  sidebar's entry and the first-run banner cannot drift into two behaviours.
- *  onAdded is what the owner does with the folder once the tree has re-read it. */
+ *  onConfirmed stages the row returned by the add; onAdded opens it while the
+ *  full tree refresh continues behind it. */
 export function useAddWorkspace(
   hub: HubPort,
   reload: () => Promise<void>,
   onError: (e: unknown) => void,
   onAdded?: (workspace: TreeWorkspace) => Promise<void>,
+  onConfirmed?: (workspace: TreeWorkspace) => void,
 ): Adder {
   const [busy, setBusy] = useState(false);
   const [pathOpen, setPathOpen] = useState(false);
@@ -54,13 +56,14 @@ export function useAddWorkspace(
           // "" is the user closing the panel — an answer, not a reason to ask again.
           if (!dir) return;
           const workspace = await hub.addWorkspace(dir);
-          await reload();
+          onConfirmed?.(workspace);
+          void reload().catch(onError);
           await onAdded?.(workspace);
         })
         .catch(onError)
         .finally(() => setBusy(false));
     },
-    [busy, hub, reload, onError, onAdded],
+    [busy, hub, reload, onError, onAdded, onConfirmed],
   );
 
   const addPath = useCallback(
@@ -71,7 +74,8 @@ export function useAddWorkspace(
       void hub
         .addWorkspace(path)
         .then(async (workspace) => {
-          await reload();
+          onConfirmed?.(workspace);
+          void reload().catch(onError);
           await onAdded?.(workspace);
         })
         .then(() => setPathOpen(false))
@@ -82,7 +86,7 @@ export function useAddWorkspace(
         })
         .finally(() => setBusy(false));
     },
-    [busy, hub, reload, onError, onAdded],
+    [busy, hub, reload, onError, onAdded, onConfirmed],
   );
 
   const closePath = useCallback(() => {
@@ -101,10 +105,11 @@ export function useAddWorkspace(
   const addNamed = useCallback(
     async (name: string, parent: string) => {
       const workspace = await hub.addWorkspace(parent, name);
-      await reload();
+      onConfirmed?.(workspace);
+      void reload().catch(onError);
       return workspace;
     },
-    [hub, reload],
+    [hub, reload, onConfirmed, onError],
   );
 
   return useMemo(() => ({ add, busy, pathOpen, addPath, closePath, pickFolder, addNamed }), [add, busy, pathOpen, addPath, closePath, pickFolder, addNamed]);

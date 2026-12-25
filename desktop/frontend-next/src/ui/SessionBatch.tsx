@@ -22,7 +22,7 @@ export function useSelectedRows(displayed: TreeSession[], selection: Set<string>
   return [...new Map(displayed.filter((row) => selection?.has(row.path)).map((row) => [row.path, row])).values()];
 }
 
-export function SessionBatch({ hub, selection, selected, displayed, onSelect, onExit, onBusy, onClose, onArchiveMany, autoRoot, liveIds, reload, onError }: {
+export function SessionBatch({ hub, selection, selected, displayed, onSelect, onExit, onBusy, onClose, onArchiveMany, autoRoot, liveIds, reload, onError, hideSession = () => () => {} }: {
   hub: HubPort;
   selection: Set<string> | null;
   selected: TreeSession[];
@@ -30,7 +30,7 @@ export function SessionBatch({ hub, selection, selected, displayed, onSelect, on
   onSelect: (next: Set<string> | null) => void;
   onExit: () => void;
   onBusy: (busy: boolean) => void;
-  onClose: (ids: string[]) => Promise<void>;
+  onClose: (ids: string[], refreshTree?: boolean) => Promise<void>;
   onArchiveMany: (paths: string[], archived: boolean, runtimeIds: string[]) => Promise<string[]>;
   /** The auto workspace's root: a selected row writing there is a task
    *  conversation, and its delete takes the whole footprint. */
@@ -38,6 +38,7 @@ export function SessionBatch({ hub, selection, selected, displayed, onSelect, on
   liveIds: (ids: string[]) => string[];
   reload: () => Promise<void>;
   onError: (e: unknown) => void;
+  hideSession?: (path: string) => () => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "confirm" | "archive" | "restore" | "delete">("idle");
   const wasSelecting = useRef(selection !== null);
@@ -69,13 +70,19 @@ export function SessionBatch({ hub, selection, selected, displayed, onSelect, on
     onBusy(true);
     const paths = selected.map((row) => row.path);
     const runtimeIds = selected.flatMap((row) => row.runtimeId ? [row.runtimeId] : []);
+    const undo = action === "delete" ? paths.map(hideSession) : [];
     try {
       if (action === "delete") {
-        if (runtimeIds.length > 0) await onClose(runtimeIds);
-        await hub.removeSessions(paths);
-        for (const path of paths) clearDraftForSession("", path);
-        await reload();
+        try {
+          if (runtimeIds.length > 0) await onClose(runtimeIds, false);
+          await hub.removeSessions(paths);
+          for (const path of paths) clearDraftForSession("", path);
+        } catch (e) {
+          undo.forEach((restore) => restore());
+          throw e;
+        }
         onSelect(new Set());
+        await reload();
       } else {
         const failed = await onArchiveMany(paths, action === "archive", runtimeIds);
         if (failed.length > 0) onError(new Error(t("session.n_sessions_could_not_be_archived", { n: failed.length })));
