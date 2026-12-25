@@ -58,16 +58,10 @@ try {
     await page.mouse.move(900, 500);
     const after = await paint(add);
     check(`${scheme}: closing the dialog restores the resting background`, after.fill === rest.fill);
-    // The recent page is retired; 最近 is the clock toggle beside the filter,
-    // switching the list between the months' reading and the kernel's order.
     check(`${scheme}: the retired recent header entry is gone`,
       await page.locator('.projects-header [data-action="session.recent"]').count() === 0);
-    const clock = page.locator('.projects-header [data-action="session.sort"]');
-    check(`${scheme}: the clock beside the filter is the 最近 toggle`, await clock.isVisible());
-    await clock.click();
-    check(`${scheme}: the clock turns the dated reading on`, await clock.getAttribute("aria-pressed") === "true");
-    await clock.click();
-    check(`${scheme}: and turns it back off for the list below`, await clock.getAttribute("aria-pressed") === "false");
+    check(`${scheme}: the clock sort entry is gone`,
+      await page.locator('.projects-header [data-action="session.sort"]').count() === 0);
     await filter.click();
     const filterMenu = page.locator('.session-filter-menu');
     await filterMenu.waitFor();

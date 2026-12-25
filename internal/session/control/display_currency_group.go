@@ -80,10 +80,24 @@ func (c *Controller) leaveCurrencyGroup() {
 
 func (g *DisplayCurrencyGroup) emitLocked(c *Controller, notice event.Event) {
 	if g == nil {
+		c.setQuoteDisplay(notice.Detail)
 		c.currencySink().Emit(notice)
 		return
 	}
 	for peer := range g.members {
+		peer.setQuoteDisplay(notice.Detail)
 		peer.currencySink().Emit(notice)
+	}
+}
+
+// setQuoteDisplay moves the quote middleware to the announced currency. The
+// notice alone only reaches the frontend ledger; a new usage is quoted by the
+// controller's QuoteContext, which this updates.
+func (c *Controller) setQuoteDisplay(currency string) {
+	c.mu.Lock()
+	quote := c.display.quoteContext
+	c.mu.Unlock()
+	if quote != nil {
+		quote.SetDisplay(currency)
 	}
 }

@@ -68,15 +68,21 @@ func runFakeCUA(in io.Reader, out io.Writer) {
 		var result any = map[string]any{"serverInfo": map[string]any{"version": version}}
 		if req.Method == "tools/list" {
 			tools := []any{}
-			for name := range driverTools {
-				properties := map[string]any{}
-				if name != os.Getenv("REASONIX_CUA_NO_DELIVERY_MODE") {
-					properties["delivery_mode"] = map[string]any{"type": "string"}
+			if os.Getenv("REASONIX_CUA_FAKE_PACKED") != "" {
+				for _, name := range []string{"apps", "computer", "browser", "recording"} {
+					tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}})
 				}
-				tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]any{"type": "object", "properties": properties}})
-			}
-			if !driverTools["launch_app"] {
-				tools = append(tools, map[string]any{"name": "launch_app", "inputSchema": map[string]any{"type": "object"}})
+			} else {
+				for name := range driverTools {
+					properties := map[string]any{}
+					if name != os.Getenv("REASONIX_CUA_NO_DELIVERY_MODE") {
+						properties["delivery_mode"] = map[string]any{"type": "string"}
+					}
+					tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]any{"type": "object", "properties": properties}})
+				}
+				if !driverTools["launch_app"] {
+					tools = append(tools, map[string]any{"name": "launch_app", "inputSchema": map[string]any{"type": "object"}})
+				}
 			}
 			result = map[string]any{"tools": tools}
 		}
@@ -138,6 +144,9 @@ func runFakeCUA(in io.Reader, out io.Writer) {
 				windows := []any{map[string]any{"pid": pid, "window_id": 1, "title": "Draft", "bounds": map[string]any{"x": 100, "y": 50, "width": 2000, "height": 1000}}}
 				if os.Getenv("REASONIX_CUA_TWO_WINDOWS") != "" {
 					windows = append(windows, map[string]any{"pid": pid, "window_id": 2, "title": "Other"})
+				}
+				if os.Getenv("REASONIX_CUA_SHARING_INDICATOR") != "" {
+					windows = append(windows, map[string]any{"pid": pid, "window_id": 99, "title": "Sharing", "kind": windowSharingIndicatorKind})
 				}
 				structured = map[string]any{"windows": windows}
 			case "get_window_state":

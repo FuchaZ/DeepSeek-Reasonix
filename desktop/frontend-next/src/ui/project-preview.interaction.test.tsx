@@ -14,7 +14,7 @@ function Preview() {
   return <RailSearch><Workspaces hub={{} as never} tree={[{ root: "/w", name: "Project",
     sessions: Array.from({ length: 8 }, (_, i) => ({ path: "/s/" + i, name: "Task " + i, turns: 1,
       lastActiveAt: Date.now() - 60_000 * (i + 1), runtimeId: i === 7 ? "active" : undefined })) }]}
-    treeRead runtimes={[]} active="active" previewLimit={5} folded={folded}
+    treeRead runtimes={[{ id: "active", base: "", root: "/w", name: "Project", sessionPath: "/s/7" }]} active="active" previewLimit={5} folded={folded}
     onFold={(root, shut) => setFolded(shut ? new Set([root]) : new Set())} reload={async () => {}}
     onOpen={async () => {}} onFocus={() => {}} onClose={async () => {}} liveIds={() => []} runs={{}}
     onRename={() => {}} onError={() => {}} adder={{ add: () => {} } as never} /></RailSearch>;

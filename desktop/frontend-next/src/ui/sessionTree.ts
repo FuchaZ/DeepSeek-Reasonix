@@ -1,10 +1,17 @@
 import type { TreeSession } from "../port/hub";
 
+/** One row of a project's sidebar list, with the conversations it opened
+ *  nested under it. */
+export interface NestedSession {
+  session: TreeSession;
+  kids: NestedSession[];
+}
+
 /** Orders one project's rows so a dispatched conversation follows the session
- *  that opened it. A parent outside this view leaves the child at the top
- *  level, which is where a row whose owner is gone belongs. A cycle is broken
- *  by the second pass: nothing that follows a parent may disappear. */
-export function nestedSessions(rows: TreeSession[]): { session: TreeSession; child: boolean }[] {
+ *  that opened it, nested under it. A parent outside this view leaves the child
+ *  at the top level, which is where a row whose owner is gone belongs. A cycle
+ *  is broken by the second pass: nothing that follows a parent may disappear. */
+export function nestedSessions(rows: TreeSession[]): NestedSession[] {
   const present = new Set(rows.map((row) => row.path));
   const kids = new Map<string, TreeSession[]>();
   const tops: TreeSession[] = [];
@@ -17,15 +24,26 @@ export function nestedSessions(rows: TreeSession[]): { session: TreeSession; chi
       tops.push(row);
     }
   }
-  const out: { session: TreeSession; child: boolean }[] = [];
+  const out: NestedSession[] = [];
   const seen = new Set<string>();
-  const add = (row: TreeSession, child: boolean) => {
-    if (seen.has(row.path)) return;
+  const build = (row: TreeSession): NestedSession | null => {
+    if (seen.has(row.path)) return null;
     seen.add(row.path);
-    out.push({ session: row, child });
-    for (const kid of kids.get(row.path) ?? []) add(kid, true);
+    const node: NestedSession = { session: row, kids: [] };
+    for (const kid of kids.get(row.path) ?? []) {
+      const child = build(kid);
+      if (child) node.kids.push(child);
+    }
+    return node;
   };
-  for (const row of tops) add(row, false);
-  for (const row of rows) if (!seen.has(row.path)) add(row, false);
+  for (const row of tops) {
+    const node = build(row);
+    if (node) out.push(node);
+  }
+  for (const row of rows) {
+    if (seen.has(row.path)) continue;
+    const node = build(row);
+    if (node) out.push(node);
+  }
   return out;
 }

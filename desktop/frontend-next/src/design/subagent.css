@@ -122,5 +122,5 @@
 .rail .sesssub:is([data-status="failed"], [data-status="cancelled"], [data-status="interrupted"]) .sessub { color: var(--err-ink); }
 .rail .sesssub .plan-spin { width: 13px; height: 13px; flex: none; color: var(--net-ink); }
 .rail .sesssub-go { width: 13px; height: 13px; flex: none; color: var(--faint); }
-.rail .sesschild { margin-left: 18px; }
+.rail .sesskids { margin: 1px 0 3px 18px; padding-left: 9px; border-left: 1px solid var(--hair); }
 .rail .kidruns-deep { margin-left: 36px; }

@@ -29,7 +29,8 @@ import { useFileDrop } from "./filedrop";
 import type { PaneView } from "../state/paneview";
 import type { SessionScope } from "./sessionScope";
 import { RailFilterContext } from "./railfilter";
-import { ScopeClock, ScopePicker } from "./SessionFilter";
+import { ScopePicker } from "./SessionFilter";
+import { sessionRuntimeId } from "./sessionScope";
 
 interface Props {
   hub: HubPort;
@@ -176,15 +177,16 @@ export function Sidebar({
   }, []);
   const scopeCounts = useMemo(() => {
     const open = tree.flatMap((ws) => ws.sessions).filter((x) => !x.archived);
-    const running = (x: { runtimeId?: string }) => !!x.runtimeId && runs[x.runtimeId]?.live;
+    const runtimeOf = (x: (typeof open)[number]) => sessionRuntimeId(x, runtimes);
+    const running = (x: (typeof open)[number]) => { const id = runtimeOf(x); return !!id && !!runs[id]?.live; };
     return {
       all: open.length,
       live: open.filter(running).length,
-      waiting: open.filter((x) => !!x.runtimeId && runs[x.runtimeId]?.run === "halt").length,
+      waiting: open.filter((x) => { const id = runtimeOf(x); return !!id && runs[id]?.run === "halt"; }).length,
       unread: open.filter((x) => x.unread).length,
       pinned: open.filter((x) => x.pinned).length,
     };
-  }, [tree, runs]);
+  }, [tree, runs, runtimes]);
   const paletteTree = useMemo(() => [...tree, ...shownRemotes.flatMap((host) =>
     remoteWorkspaces(host, remoteTrees[host.name]).map((ws) => ({ ...ws, host: host.name })))], [tree, shownRemotes, remoteTrees]);
   const hasOtherRows = useCallback((needle: string, hideLegacy: boolean) => shownRemotes.some((host) =>
@@ -307,7 +309,7 @@ export function Sidebar({
       tree={paletteTree}
       settings={paletteSettings}
       onOpenSetting={(target) => onSettings(target)}
-      runOf={(id) => (id ? runs[id]?.run : undefined)}
+      runOf={(session, ws) => { const id = sessionRuntimeId(session, runtimes, ws.host ?? ""); return id ? runs[id]?.run : undefined; }}
       onOpenSession={(path, ws) => void (ws.host ? onOpenRemote(ws.host, ws.root, path) : onOpen({ sessionPath: path })).catch(onError)}
     />
     {/* 收起而不是卸载：卸掉就丢了侧栏的滚动位置、Inspector 的展开、当前选
@@ -333,7 +335,7 @@ export function Sidebar({
         {!navShown && <SidebarDestinations wallet={wallet} approval={approval} online={online} schedules={schedules} onGo={onSettings} onFiles={onFiles}
           onNew={() => void startConversation().catch(onError)} onSearch={() => setPalette(true)} />}
       </div>
-      <RailFilterContext.Provider value={{ clock: <ScopeClock />, scope: <ScopePicker scope={railScope} counts={scopeCounts} onScope={setRailScope} /> }}>
+      <RailFilterContext.Provider value={{ scope: <ScopePicker scope={railScope} counts={scopeCounts} onScope={setRailScope} /> }}>
       <RailSearch>
       <ContentMatches hub={hub} tree={tree} onOpen={onOpen} onError={onError} onReference={onReferenceSession} />
       <Workspaces

@@ -62,7 +62,14 @@ func TestExecutionPolicyBlockStable(t *testing.T) {
 	if strings.Contains(block, "constraint=") {
 		t.Fatalf("no constraint line belongs outside plan mode: %s", block)
 	}
-	if !strings.Contains(ExecutionPolicyBlock(Derive(Input{Preset: agentpreset.Balanced, PlanMode: true})), "constraint=plan-mode-read-only") {
+	if !strings.Contains(block, "call the tool that does it in this same response") {
+		t.Fatalf("an execution turn must ask for the action in the same response: %s", block)
+	}
+	planBlock := ExecutionPolicyBlock(Derive(Input{Preset: agentpreset.Balanced, PlanMode: true}))
+	if !strings.Contains(planBlock, "constraint=plan-mode-read-only") {
 		t.Fatal("plan mode must stay visible in the block")
+	}
+	if strings.Contains(planBlock, "call the tool that does it in this same response") {
+		t.Fatal("a planning turn must keep its plan-and-stop shape")
 	}
 }

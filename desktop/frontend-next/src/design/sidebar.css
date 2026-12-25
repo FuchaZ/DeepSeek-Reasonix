@@ -158,10 +158,6 @@
 /* The line an empty run says under its standing label: one quiet row in the
    label's own inset, at the label's own reading size. */
 .rail .ws-none { padding: 2px 8px 7px; color: var(--faint); font: var(--w-reg) var(--fs-meta)/1.4 var(--ui); }
-/* A month section in the time reading: the row that opens it carries the
-   section's name and its count, quiet enough to skim past. */
-.rail .wstime { display: flex; align-items: baseline; gap: 5px; margin: 4px 0 0; padding: 2px 8px; color: var(--faint); font: var(--w-med) var(--fs-micro)/1.3 var(--ui); }
-.rail .wstime i { font: var(--w-reg) var(--fs-micro)/1 var(--ui); color: var(--ghost); font-style: normal; }
 
 /* A ghost row is a removed project whose archive is still shown: dimmed, its
    tag names what happened, and nothing on it starts a conversation. */

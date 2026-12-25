@@ -30,18 +30,36 @@ func checkDriverResult(result DriverResult) error {
 	// The hint is what to try next and never stands in for the refusal's own
 	// cause, which reads from the reason fields or the prose result.
 	hint, call := status.Hint, status.NextCall
-	code, reason := status.Code, status.Reason
-	if i := slices.IndexFunc(result.Content, func(c DriverContent) bool { return c.Type == "text" && c.Text != "" }); i >= 0 {
-		reason = result.Content[i].Text
-	}
+	code, reason := status.Code, refusalReason(status, result.Content)
 	detail := "CUA refused the operation"
 	if code != "" {
 		detail += " (" + ShownBundle(code) + ")"
 	}
+	boundedReason := ""
 	if reason != "" {
 		bounded, _ := textutil.BoundLiteral(reason, textutil.PreviewLimit{Graphemes: 2048, Lines: 1})
-		detail += ": " + fmt.Sprintf("%q", strings.TrimSpace(bounded))
+		boundedReason = strings.TrimSpace(bounded)
+		detail += ": " + fmt.Sprintf("%q", boundedReason)
 	}
-	detail += nextGuidance(hint, call)
+	guidanceHint := hint
+	if hint != "" && strings.Contains(boundedReason, hint) {
+		guidanceHint = ""
+	}
+	detail += nextGuidance(guidanceHint, call)
 	return &Failure{Code: CodeDriverRefused, Detail: detail}
+}
+
+// CUA appends the structured hint to the refusal prose for text-only clients;
+// the adapter renders that hint itself, so the copy is removed before quoting.
+func refusalReason(status driverStatus, content []DriverContent) string {
+	reason := status.Reason
+	if i := slices.IndexFunc(content, func(c DriverContent) bool { return c.Type == "text" && c.Text != "" }); i >= 0 {
+		reason = content[i].Text
+	}
+	if status.Hint != "" {
+		if head, ok := strings.CutSuffix(strings.TrimSpace(reason), "\nNext: "+status.Hint); ok {
+			reason = head
+		}
+	}
+	return reason
 }

@@ -119,6 +119,7 @@ describe("deleting a conversation from the rail", () => {
   it("closes the pane first and waits for it", async () => {
     const order: string[] = [];
     const { removeSession, onClose } = draw({
+      runtimes: [{ id: "r1", base: "", root: "/w", name: "w", sessionPath: SESSION }],
       workspaces: [
         {
           root: "/w",

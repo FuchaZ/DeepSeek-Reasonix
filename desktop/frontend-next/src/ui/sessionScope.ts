@@ -27,3 +27,9 @@ export function sessionRuntime(session: TreeSession, runtimes: RuntimeView[], ho
   return runtimes.find((runtime) => (runtime.host || "") === host &&
     (runtime.sessionPath === session.path || (!runtime.sessionPath && runtime.id === session.runtimeId)));
 }
+
+/** The live pane holding this conversation, if any. The open-pane list is the
+ *  source rather than the tree's runtimeId, which lags a pane opening or closing. */
+export function sessionRuntimeId(session: TreeSession, runtimes: RuntimeView[], host = ""): string | undefined {
+  return sessionRuntime(session, runtimes, host)?.id;
+}

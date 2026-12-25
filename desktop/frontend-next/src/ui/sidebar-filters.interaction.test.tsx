@@ -20,15 +20,14 @@ function hub() {
   return h;
 }
 
-it("the scope filter is one dropdown holding the six scopes, with 最近 as the clock beside it; the find box above the list is the one name search", async () => {
+it("the scope filter is one dropdown holding the six scopes, with no clock sort beside it; the find box above the list is the one name search", async () => {
   render(<App hub={hub()} />);
   const trigger = await screen.findByRole("button", { name: "会话范围" });
   await userEvent.click(trigger);
   const menu = document.querySelector<HTMLElement>(".session-filter-menu:not([hidden])")!;
-  // 最近 left the menu for its own clock button: the scopes are the menu's
-  // whole answer now.
   expect(Array.from(menu.querySelectorAll("button.mi"), (b) => b.getAttribute("data-value"))).toEqual(["all", "live", "waiting", "unread", "pinned", "archived"]);
-  expect(screen.getByRole("button", { name: "最近" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "最近" })).toBeNull();
+  expect(document.querySelector('[data-action="session.sort"]')).toBeNull();
   expect(screen.queryByRole("button", { name: "按名称筛选会话" })).toBeNull();
   expect(screen.getAllByRole("searchbox", { name: "搜索会话 / 项目" })).toHaveLength(1);
 });

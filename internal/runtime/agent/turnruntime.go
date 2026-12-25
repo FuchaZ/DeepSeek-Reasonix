@@ -13,12 +13,16 @@ type turnRuntime struct {
 	runMaxStepsKey    string
 	runLimitHostOwned bool
 
-	emptyFinalBlocks   int
-	handoffNudges      int
-	usedAnyTool        bool
-	contextToolRepairs int
-	graceRound         bool
-	recoveryGraceRound bool
+	emptyFinalBlocks        int
+	handoffNudges           int
+	usedAnyTool             bool
+	contextToolRepairs      int
+	didWork                 bool // this turn did work beyond reading context and maintaining the task list
+	todoContinuations       int  // consecutive host nudges for an unfinished task list
+	backgroundJobNote       bool // the turn was opened by a background-job completion note
+	backgroundContinuations int  // consecutive host nudges for that note
+	graceRound              bool
+	recoveryGraceRound      bool
 
 	executorHandoff bool
 	input           string

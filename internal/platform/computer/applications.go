@@ -6,10 +6,14 @@ import (
 	"strings"
 )
 
+// macOS list_windows reports its screen-capture indicator as a window row.
+const windowSharingIndicatorKind = "window_sharing_indicator"
+
 type nativeWindow struct {
 	ID     int    `json:"window_id"`
 	PID    int32  `json:"pid"`
 	Title  string `json:"title"`
+	Kind   string `json:"kind"`
 	Bounds Rect   `json:"bounds"`
 }
 
@@ -96,7 +100,13 @@ func (s *Session) windows(ctx context.Context, pid int32) ([]nativeWindow, error
 	if _, err := s.read(ctx, "list_windows", args, &response); err != nil {
 		return nil, err
 	}
-	return response.Windows, nil
+	filtered := make([]nativeWindow, 0, len(response.Windows))
+	for _, window := range response.Windows {
+		if window.Kind != windowSharingIndicatorKind {
+			filtered = append(filtered, window)
+		}
+	}
+	return filtered, nil
 }
 
 func attachWindows(app *App, windows []nativeWindow) {

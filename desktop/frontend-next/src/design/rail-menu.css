@@ -1,7 +1,4 @@
 .session-filter { gap: 4px; }
-.session-filter-sort { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); cursor: pointer; }
-.session-filter-sort .studio-icon { width: 14px; height: 14px; }
-.session-filter-sort:hover, .session-filter-sort[aria-pressed="true"] { background: var(--overlay); color: var(--text); }
 .session-filter-menu .mi[data-on] { background: var(--float-hi); }
 .session-filter-menu .mi[data-on]::before { content: none; }
 .session-filter-menu .menu-current { display: none; }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocus } from "./useModalFocus";
-import type { TreeWorkspace } from "../port/hub";
+import type { TreeSession, TreeWorkspace } from "../port/hub";
 import { t } from "../i18n";
 import { StudioIcon, type StudioIconName } from "./StudioIcon";
 import { ageWord } from "./SessionAge";
@@ -44,7 +44,7 @@ interface Props {
   settings?: PaletteSetting[];
   onOpenSetting?: (target: string) => void;
   /** What a session is doing, if it is open: "running" or "halt" (waiting on the person). */
-  runOf?: (runtimeId: string | undefined) => string | undefined;
+  runOf?: (session: TreeSession, workspace: PaletteWorkspace) => string | undefined;
 }
 
 interface Hit {
@@ -110,7 +110,7 @@ export function Palette({ open, onClose, commands, tree, onOpenSession, settings
           if (sessions.length >= LIMIT) break;
           const title = session.title || session.name;
           if (q && !`${title} ${workspace.name} ${workspace.host ?? ""}`.toLowerCase().includes(q)) continue;
-          const run = runOf?.(session.runtimeId);
+          const run = runOf?.(session, workspace);
           const dot = run === "running" || run === "halt" ? run : undefined;
           const age = !dot && session.lastActiveAt ? ageWord(session.lastActiveAt, Date.now()) : "";
           sessions.push({

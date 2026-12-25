@@ -132,7 +132,6 @@ export const ACTIONS: UIAction[] = [
   { id: "workspace.add-existing", kind: "kernel-mutation", target: "none", proof: "authority-effect" },
   { id: "workspace.add-blank", kind: "view", target: "none", proof: "interaction" },
   { id: "workspace.create", kind: "kernel-mutation", target: "none", proof: "authority-effect" },
-  { id: "session.sort", kind: "view", target: "none", proof: "interaction" },
   { id: "session.new-task", kind: "kernel-mutation", target: "none", proof: "authority-effect" },
   // The bytes reach the host as the file is chosen, before anything is sent:
   // the picker's button only opens a dialog, and this is where the upload is.

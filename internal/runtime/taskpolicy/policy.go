@@ -71,6 +71,9 @@ func ExecutionPolicyBlock(p TaskPolicy) string {
 	b.WriteByte('\n')
 	b.WriteString("verify=")
 	b.WriteString(verifyName(p.Verification))
+	if !p.PlanModeReadOnly {
+		b.WriteString("\nWhen the user's message asks you to perform an action, call the tool that does it in this same response. Do not end the turn by describing work you have not started.")
+	}
 	if p.PlanModeReadOnly {
 		b.WriteString("\nconstraint=plan-mode-read-only")
 	}

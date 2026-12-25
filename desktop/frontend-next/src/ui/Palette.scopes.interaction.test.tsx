@@ -124,7 +124,7 @@ describe("the palette's answers", () => {
       { path: "/w/b.jsonl", name: "b", title: "修导出编码", runtimeId: "r2" },
       { path: "/w/c.jsonl", name: "c", title: "站点改版" },
     ] }];
-    draw({ tree: open, runOf: (id) => ({ r1: "running", r2: "halt" } as Record<string, string>)[id ?? ""] });
+    draw({ tree: open, runOf: (session) => ({ r1: "running", r2: "halt" } as Record<string, string>)[session.runtimeId ?? ""] });
     await userEvent.click(screen.getByRole("button", { name: "#会话" }));
     const rows = [...document.querySelectorAll(".palette-hit")].map((e) => [e.querySelector("span")?.textContent, e.querySelector("small")?.textContent, e.querySelector(".palette-dot")?.getAttribute("data-run") ?? ""]);
     expect(rows).toEqual([["跑一遍评测", "w · 运行中", "running"], ["修导出编码", "w · 等你确认", "halt"], ["站点改版", "w", "none"]]);

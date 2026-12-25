@@ -64,6 +64,7 @@ func (a *Agent) beginRunTurn(ctx context.Context, input string) (rawInput string
 	// values are computed below. Cross-turn state (checkpoint, scope, failure
 	// budgets) lives in taskRuntime and is reconciled there.
 	a.turn = turnRuntime{}
+	a.turn.backgroundJobNote = backgroundJobNoteTurn(ctx, input, rawInput)
 	scope, scoped := DeliveryExecutionScopeFromContext(ctx)
 	preserveEvidence := a.pending.preserveEvidence
 	// A run that starts with a pending readiness recovery (or an explicit
@@ -443,9 +444,9 @@ func sleepStreamRetryBackoff(ctx context.Context, d time.Duration) bool {
 }
 
 // handleFinalResponse processes a no-tool assistant turn: recovery pause,
-// readiness retry, empty final retry, executor handoff nudge, steer drain, and
-// final compaction. cont=true continues the tool loop; cont=false returns err
-// from Run (err may be nil for a clean final answer).
+// readiness retry, empty final retry, executor handoff nudge, task-list
+// continuation, steer drain, and final compaction. cont=true continues the tool
+// loop; cont=false returns err from Run (err may be nil for a clean final answer).
 func (a *Agent) handleFinalResponse(ctx context.Context, state *turnRuntime, text, reasoning string, usage *provider.Usage) (cont bool, err error) {
 	if state.graceRound && !hasVisibleFinalAnswer(text) {
 		return false, a.gracePause(ctx, state)
@@ -473,6 +474,16 @@ func (a *Agent) handleFinalResponse(ctx context.Context, state *turnRuntime, tex
 		a.sess.conversation.Add(provider.Message{Role: provider.RoleUser, Content: a.withTurnPreferences(emptyFinalRetryMessage(usage)), HostAuthored: true})
 		return true, nil
 	}
+	if a.owesBackgroundContinuation(state) {
+		state.backgroundContinuations++
+		a.sess.conversation.Add(provider.Message{Role: provider.RoleUser, Content: a.withTurnPreferences(backgroundJobContinuationMessage()), HostAuthored: true})
+		return true, nil
+	}
+	if a.owesTodoContinuation(state) {
+		state.todoContinuations++
+		a.sess.conversation.Add(provider.Message{Role: provider.RoleUser, Content: a.withTurnPreferences(todoContinuationMessage(a.CanonicalTodoState())), HostAuthored: true})
+		return true, nil
+	}
 	if !a.closeSteerIntakeIfIdle() {
 		return true, nil
 	}
@@ -489,6 +500,10 @@ func (a *Agent) handleFinalResponse(ctx context.Context, state *turnRuntime, tex
 func (a *Agent) handleToolRound(ctx context.Context, state *turnRuntime, step int, text, reasoning string, calls []provider.ToolCall, usage *provider.Usage) (cont bool, err error) {
 	state.emptyFinalBlocks = 0
 	state.usedAnyTool = true
+	if a.roundAdvancedTask(calls) {
+		state.didWork = true
+		state.todoContinuations = 0
+	}
 	unavailableContextTools := a.unavailableContextualToolCalls(ctx, calls)
 	if len(unavailableContextTools) > 0 && state.contextToolRepairs > 0 {
 		msg := fmt.Sprintf("blocked: context-unavailable tools were called again after the repair instruction: %s", strings.Join(unavailableContextTools, ", "))

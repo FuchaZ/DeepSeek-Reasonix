@@ -22,6 +22,7 @@ describe("the session filter", () => {
     expect(row("waiting").textContent).toContain("1");
     expect(row("unread").textContent).toContain("3");
     expect(row("archived").textContent).not.toMatch(/\d/);
+    expect(screen.queryByRole("button", { name: "最近" })).toBeNull();
   });
 
   it("chooses a filter through the same data-action and value the old buttons carried", () => {

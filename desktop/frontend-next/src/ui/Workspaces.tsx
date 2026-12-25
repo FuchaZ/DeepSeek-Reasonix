@@ -1,12 +1,10 @@
-import { inScope, sessionRuntime } from "./sessionScope";
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
+import { inScope, sessionRuntime, sessionRuntimeId } from "./sessionScope";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { hidesLegacySessions, onHidesLegacySessionsChange } from "../state/prefs";
 import { onSessionQuickActionsChange, showsSessionQuickActions } from "../state/sessionQuick";
 import { onRecencySortChange, recencySort } from "../state/recencySort";
 import { onRailGroupOrderChange, railGroupOrder, setRailGroupOrder } from "../state/railGroupOrder";
 import { onRailRunFoldChange, railRunFold, setRailRunFold } from "../state/railRunFold";
-import { onRailTimeGroupsChange, railTimeGroups } from "../state/railTimeGroups";
-import { dayBucket, monthBuckets } from "./timeBuckets";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import type { TreeSession, TreeWorkspace } from "../port/hub";
@@ -42,7 +40,7 @@ import { NO_PAGING, atCap, answers, unloaded } from "./treewindow";
 import type { WorkspacesProps } from "./workspaceprops";
 import { SessionBatch, useSelectedRows } from "./SessionBatch";
 import { SessionSubagents, SubagentToggle } from "./SessionSubagents";
-import { nestedSessions } from "./sessionTree";
+import { nestedSessions, type NestedSession } from "./sessionTree";
 import { ProjectsHeader } from "./ProjectsHeader";
 import { WorkspaceGroupHead, type GroupDragProps } from "./WorkspaceGroupHeaders";
 import { workspaceGroups, groupFold, togglePath } from "./workspaceGroups";
@@ -104,7 +102,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
   const quickActions = useSyncExternalStore(onSessionQuickActionsChange, showsSessionQuickActions, showsSessionQuickActions);
   const recency = useSyncExternalStore(onRecencySortChange, recencySort, recencySort);
   const groupOrder = useSyncExternalStore(onRailGroupOrderChange, railGroupOrder, railGroupOrder);
-  const timeGroups = useSyncExternalStore(onRailTimeGroupsChange, railTimeGroups, railTimeGroups);
+  const runtimeIdOf = (session: TreeSession) => sessionRuntimeId(session, runtimes);
   const [sessionMenu, setSessionMenu] = useState("");
   const order = useSessionMove(hub, reload, onError, !!needle);
   const moveTo = useSessionMoveTo(hub, tree, reload, rowLabel, () => adder.add());
@@ -264,7 +262,8 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
   const mutate = (session: TreeSession, kind: SessionMutation) => {
     if (sessionMenu) dismissMenu();
     const row = [...(treeKeys.ref.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])].find((el) => el.dataset.target === session.path) ?? null;
-    void mutations.run(session.path, kind, row, () => kind === "read" ? hub.markSessionRead(session.path).then(reload) : kind === "pin" ? onPin(session.path) : onArchive(session.path, !session.archived, session.runtimeId));
+    const runtimeId = runtimeIdOf(session);
+    void mutations.run(session.path, kind, row, () => kind === "read" ? hub.markSessionRead(session.path).then(reload) : kind === "pin" ? onPin(session.path) : onArchive(session.path, !session.archived, runtimeId));
   };
   const archive = (session: TreeSession) => mutate(session, "archive");
 
@@ -284,7 +283,8 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
       // An idle pane is closed and waited on, since its runtime holds the
       // transcript's lease until it is down. A running one is left for the
       // kernel to refuse: a delete never stops work in progress.
-      if (session.runtimeId && liveIds([session.runtimeId]).length === 0) await onClose([session.runtimeId]);
+      const runtimeId = runtimeIdOf(session);
+      if (runtimeId && liveIds([runtimeId]).length === 0) await onClose([runtimeId]);
       // A plain delete keeps copies that hold content the conversation lacks; taking
       // them along removes each first, so a refused copy leaves the conversation in place.
       if (withCopies) for (const copy of session.copies ?? []) await hub.removeSession(copy.path);
@@ -336,14 +336,15 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
    *  project the most recent thing in the column. */
   const newest = (ws: TreeWorkspace) => ws.sessions.reduce((at, session) => Math.max(at, session.lastActiveAt ?? Date.now()), 0);
   const searchedTree = needle ? (tree.map(hit).filter(Boolean) as TreeWorkspace[]) : tree;
-  // The time-section reading sorts newest first, whichever way the sort
-  // control last leaned: the sections themselves are the order.
-  const recencyUsed = timeGroups ? "newest" : recency;
+  const recencyUsed = recency;
   const shownTree = searchedTree
     .map((ws) => ({
       ...ws,
       sessions: pinnedFirst(ws.sessions
-        .filter((session) => inScope(session, scope, !!needle, !!session.runtimeId && listedIds([session.runtimeId]).length > 0, pinned.has(session.path), hideLegacy, !!session.runtimeId && runs[session.runtimeId]?.run === "halt"))
+        .filter((session) => {
+          const runtimeId = runtimeIdOf(session);
+          return inScope(session, scope, !!needle, !!runtimeId && listedIds([runtimeId]).length > 0, pinned.has(session.path), hideLegacy, !!runtimeId && runs[runtimeId]?.run === "halt");
+        })
         // 最近 reorders the rows the kernel sent, newest first or the other way
         // round; pinned rows still lead. Unsorted leaves the kernel's order be.
         .sort((a, b) => {
@@ -377,24 +378,13 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
   }, [paging, kernelScope, asked]);
   const pagedScope = scope === "all" || scope === "archived";
   const visibleSessions = (ws: TreeWorkspace) => needle || scope !== "all" || selection || expanded.has(ws.root)
-    ? ws.sessions : ws.sessions.filter((session, index) => index < previewLimit || session.runtimeId === active || session.path === opening);
+    ? ws.sessions : ws.sessions.filter((session, index) => index < previewLimit || runtimeIdOf(session) === active || session.path === opening);
   /** The project row's checkbox is the folder, not a fold control: picking it
    *  picks every row the folder shows, and picking it again clears them. */
   // Draw order: the two runs in the order a drag left them in.
   const groups = workspaceGroups(shownTree);
   const runOrder: ("projects" | "tasks")[] = groupOrder === "tasks-first" ? ["tasks", "projects"] : ["projects", "tasks"];
   const ordered = runOrder.flatMap((group) => groups[group]);
-  // The time-section reading: each run's rows gather under the month of their
-  // latest activity — the projects among themselves, the tasks among
-  // themselves. The sections are cut here so the render only asks where one
-  // begins.
-  const projectBuckets = timeGroups ? monthBuckets(groups.projects.map((w) => ({ key: w.root, at: newest(w) }))) : null;
-  const taskBuckets = timeGroups
-    ? monthBuckets(groups.tasks.flatMap((w) => visibleSessions(w).map((s) => ({ key: s.path, at: s.lastActiveAt ?? Date.now() }))))
-    : null;
-  const sectionHead = (label: string) => (
-    <div className="wstime" role="presentation">{label}</div>
-  );
   // The group head and the row must read foldability the same way, or a click
   // on the label can disagree with the chevrons it just moved.
   const hasKids = (ws: TreeWorkspace) => ws.sessions.length > 0 || ws.countsComplete === false || ws.listingState === "degraded" || (pagedScope && unloaded(ws, loadedRows(ws.root)) > 0);
@@ -565,14 +555,17 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
             // Only while the question is on screen: panesOf walks every runtime.
             const doomed = confirm === ws.root ? panesOf(ws.root) : [];
             const busyPanes = liveIds(doomed).length;
-            // The section this row opens, when the time reading is on: the
-            // first row of its day-bucket in its own run, under the run's label.
-            const section = group === "projects"
-              ? projectBuckets?.marks.get(ws.root)
-              : undefined;
+            // A dispatched conversation's block carries a guide line: its indent
+            // alone put the child's status dot in the siblings' title column, and
+            // the rows below then read as nested with it.
+            const drawSession = (node: NestedSession, depth: number): ReactNode => (
+              <Fragment key={node.session.path}>
+                {sessionRow(node.session, ws, depth > 0)}
+                {node.kids.length > 0 && <div className="sesskids">{node.kids.map((kid) => drawSession(kid, depth + 1))}</div>}
+              </Fragment>
+            );
             return (
                 <div className="wsnode" key={ws.root} data-current={panesOf(ws.root).includes(active) ? "" : undefined} data-missing={ws.missing ? "" : undefined} data-removed={ws.removed ? "" : undefined}>
-                {section && sectionHead(section)}
                 {/* The 任务 area has no folder row of its own: the head is the label,
                     and its conversations hang directly beneath it. */}
                 {!ws.auto && (confirm === ws.root ? (
@@ -698,7 +691,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                           </button>
                           <button role="menuitem" data-action="workspace.archive-sessions" disabled={visible.length === 0}
                             onClick={() => {
-                              const rows = visibleSessions(ws).filter((row) => !row.runtimeId);
+                              const rows = visibleSessions(ws).filter((row) => !runtimeIdOf(row));
                               if (rows.length > 0) void onArchiveMany(rows.map((row) => row.path), true, []).catch(onError);
                               dismissMenu();
                             }}>
@@ -733,10 +726,9 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                   </div>
                 ))}
 
-                {/* A child block carries the hierarchy guide line; indentation alone reads as misalignment. */}
                 {hasChildren && (
                   <Fold open={!shut} className="kids">
-                {nestedSessions(visible).map(({ session, child }) => sessionRow(session, ws, undefined, child))}
+                {nestedSessions(visible).map((node) => drawSession(node, 0))}
 
                 <ListingProgress workspace={ws} searching={searching} onRetry={retry} />
                 {pagedScope && (hidden > 0 || unloaded(ws, loadedRows(ws.root)) > 0) && (
@@ -769,29 +761,16 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
       </Fragment>
     );
   };
-  // The time-section reading replaces the folder tree with one timeline: every
-  // listed conversation, newest first, gathered under the day it last moved,
-  // each row naming what it belongs to — a project's name, or 任务 for the
-  // window's own.
-  const flatRows = timeGroups
-    ? shownTree
-        .flatMap((ws) => visibleSessions(ws).map((session) => ({ session, ws })))
-        .sort((a, b) => (b.session.lastActiveAt ?? Date.now()) - (a.session.lastActiveAt ?? Date.now()))
-    : [];
-
-  // One conversation row, shared by the folder tree and the flat time
-  // reading alike: the flat timeline adds the line naming what the
-  // conversation belongs to — a project's name, or 任务 for the window's own.
-  const sessionRow = (session: TreeSession, ws: TreeWorkspace, subtitle?: string, child = false) => {
-
-                    const on = opening ? session.path === opening : session.runtimeId === active;
-                    const run = session.runtimeId ? runs[session.runtimeId]?.run : undefined;
+  const sessionRow = (session: TreeSession, ws: TreeWorkspace, child = false) => {
+                    const runtimeId = runtimeIdOf(session);
+                    const on = opening ? session.path === opening : runtimeId === active;
+                    const run = runtimeId ? runs[runtimeId]?.run : undefined;
                     if (confirm === session.path) {
                       return (
                         <Confirm
                           key={session.path}
                           what={t("common.delete_name", { name: rowLabel(session) })}
-                          hint={sessionDeleteHint(session.copies?.length ?? 0, !!session.runtimeId, !!session.runtimeId && liveIds([session.runtimeId]).length > 0)}
+                          hint={sessionDeleteHint(session.copies?.length ?? 0, !!runtimeId, !!runtimeId && liveIds([runtimeId]).length > 0)}
                           go={t("common.delete")}
                           danger
                           alt={(session.copies?.length ?? 0) > 0 ? { label: t("session.delete_with_n_copies", { n: session.copies!.length }), onGo: () => void dropSession(session, true) } : undefined}
@@ -804,14 +783,9 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                     const copies = session.copies ?? [];
                     const kept = [...versions.map((s) => ({ s, version: true })), ...copies.map((s) => ({ s, version: false }))];
                     const open = spread.has(session.path);
-                    // The month section this conversation opens, when the time
-                    // reading is on.
-                    // The flat reading cuts its own sections from the render
-                    // order; only the folder view marks rows here.
-                    const section = subtitle ? undefined : taskBuckets?.marks.get(session.path);
+                    const menuSession = runtimeId === session.runtimeId ? session : { ...session, runtimeId };
                     return (
                       <Fragment key={session.path}>
-                        {section && sectionHead(section)}
                       <div
                         ref={sessionMenu === session.path ? sessionMenuBox : undefined}
                         data-action-click={selection ? "session.selection" : "session.open"}
@@ -820,7 +794,6 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                         data-action-keydown={selection ? ["session.selection"] : ["session.open", "session.delete", "session.menu", "session.move"]}
                         data-target={session.path}
                         className={child ? "sessrow sesschild sessrow-context ds-row" : "sessrow sessrow-context ds-row"}
-                        data-sub={subtitle ? "" : undefined}
                         role="treeitem"
                         aria-level={child ? 3 : 2}
                         aria-label={rowLabel(session)}
@@ -828,14 +801,14 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                         onMouseLeave={hoverable ? hoverOut : undefined}
                         aria-selected={selection ? selection.has(session.path) : on}
                         data-on={on ? "" : undefined}
-                        data-live={session.runtimeId ? "" : undefined}
+                        data-live={runtimeId ? "" : undefined}
                         data-run={run === "idle" ? undefined : run}
                         data-unread={session.unread ? "" : undefined}
-                        data-just-done={session.runtimeId && justDone.has(session.runtimeId) ? "" : undefined}
+                        data-just-done={runtimeId && justDone.has(runtimeId) ? "" : undefined}
                         data-busy={opening === session.path || mutations.pending.has(session.path) ? "" : undefined}
                         data-drop={sessDrag?.over?.path === session.path ? sessDrag.over.edge : undefined}
                         data-dragging={sessDrag?.from === session.path ? "" : undefined}
-                        draggable={subtitle || child || selection || !!needle ? undefined : true}
+                        draggable={child || selection || !!needle ? undefined : true}
                         onClick={(ev) => { if (selection) toggleSelection(session.path); else if (ev.detail < 2 && mutations.pending.get(session.path) !== "archive") void pick(ws, session); }}
                         data-action-dblclick={selection ? undefined : "session.rename"}
                         onDoubleClick={(ev) => {
@@ -852,15 +825,14 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                         // Dragging a conversation onto a neighbour reorders it
                         // within its own project — the walk the Alt+arrow keys
                         // already ask for, aimed at the edge the line showed.
-                        // The flat time reading sorts by clock, so its rows
-                        // drag nothing; a search has no order to move within.
-                        onDragStart={subtitle ? undefined : (ev) => {
+                        // A search has no order to move within.
+                        onDragStart={(ev) => {
                           ev.dataTransfer.effectAllowed = "move";
                           ev.dataTransfer.setData(SESSION_DRAG_KIND, session.path);
                           dragGhost(ev, rowLabel(session));
                           setSessDrag({ from: session.path, root: ws.root, archived: !!session.archived, over: null });
                         }}
-                        onDragOver={subtitle ? undefined : (ev) => {
+                        onDragOver={(ev) => {
                           if (!sessDrag || sessDrag.from === session.path || sessDrag.root !== ws.root) return;
                           if (![...(ev.dataTransfer?.types ?? [])].includes(SESSION_DRAG_KIND)) return;
                           if (!!session.archived !== sessDrag.archived) return;
@@ -886,8 +858,8 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                           }
                           setSessDrag((was) => (was?.over?.path === session.path && was.over.edge === edge ? was : was ? { ...was, over: { path: session.path, edge } } : was));
                         }}
-                        onDragLeave={subtitle ? undefined : () => setSessDrag((was) => (was?.over?.path === session.path ? { ...was, over: null } : was))}
-                        onDrop={subtitle ? undefined : (ev) => {
+                        onDragLeave={() => setSessDrag((was) => (was?.over?.path === session.path ? { ...was, over: null } : was))}
+                        onDrop={(ev) => {
                           if (!sessDrag || sessDrag.from === session.path || sessDrag.root !== ws.root) return;
                           if (![...(ev.dataTransfer?.types ?? [])].includes(SESSION_DRAG_KIND)) return;
                           ev.preventDefault();
@@ -928,7 +900,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                           data-action-click="session.selection" data-action-change="session.selection" data-target={session.path} checked={selection.has(session.path)}
                           onClick={(ev) => ev.stopPropagation()} onChange={() => toggleSelection(session.path)} />}
                         <LeadDot unread={session.unread && run !== "running" && run !== "halt"} />
-                        {!subtitle && !selection && <SubagentToggle session={session} />}
+                        {!selection && <SubagentToggle session={session} />}
                         {editing === session.path ? (
                           <input className="sessedit" aria-label={t("common.rename_this_session")} placeholder={t("common.chat_title")} autoFocus
                             defaultValue={session.title || session.name}
@@ -956,7 +928,6 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                             {session.metadataState === "pending" && <em className="sessarch">{t("session.reading_summary")}</em>}
                             {session.metadataState === "error" && <em className="sessarch">{t("session.summary_unavailable")}</em>}
                             </span>
-                            {subtitle && <span className="sessub">{subtitle}</span>}
                           </span>
                         )}
                         {!selection && <SessionPinAction target={session.path} title={rowLabel(session)}
@@ -966,13 +937,13 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                         {!selection && <SessionMoreAction target={session.path} disabled={mutations.pending.has(session.path)}
                           onOpen={(trigger) => openRowMenu(session.path, trigger)} />}
                         {quickActions && !selection && <SessionArchiveAction target={session.path} title={rowLabel(session)} archived={!!session.archived}
-                          disabled={mutations.pending.has(session.path) || !!session.runtimeId && liveIds([session.runtimeId]).length > 0} onArchive={() => archive(session)} />}
+                          disabled={mutations.pending.has(session.path) || !!runtimeId && liveIds([runtimeId]).length > 0} onArchive={() => archive(session)} />}
                         {sessionMenu === session.path && (
                           <SessionMenu
                             ref={sessionMenuPortal}
-                            session={session}
+                            session={menuSession}
                             label={rowLabel(session)}
-                            live={!!session.runtimeId && liveIds([session.runtimeId]).length > 0}
+                            live={!!runtimeId && liveIds([runtimeId]).length > 0}
                             pinned={pinned.has(session.path)}
                             exporting={busy === "export:" + session.path}
                             autoNaming={busy === "name:" + session.path}
@@ -980,14 +951,14 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                             onMarkRead={session.unread ? () => mutate(session, "read") : undefined}
                             onRename={() => { setSessionMenu(""); onRename(session.path, session.title || session.name); }}
                             onAutoName={() => void autoName(session)}
-                            onPause={() => { onPause(session.runtimeId!); setSessionMenu(""); }}
+                            onPause={() => { onPause(runtimeId!); setSessionMenu(""); }}
                             onClose={() => {
-                              const id = session.runtimeId!;
+                              const id = runtimeId!;
                               setSessionMenu("");
                               void onClose([id]).catch(onError);
                             }}
                             onArchive={() => archive(session)}
-                            onBranch={onBranch && session.runtimeId ? () => { setSessionMenu(""); void onBranch(session.runtimeId!, `${rowLabel(session)} · ${t("common.branch")}`).catch(onError); } : undefined}
+                            onBranch={onBranch && runtimeId ? () => { setSessionMenu(""); void onBranch(runtimeId, `${rowLabel(session)} · ${t("common.branch")}`).catch(onError); } : undefined}
                             onCopyInfo={() => { void copyText(sessionInfoText(session, session.workspaceRoot || ws.root)).catch(onError); setSessionMenu(""); }}
                             onExport={(format) => void saveSession(session, format)}
                             onBatchSelect={(picked) => { setSessionMenu(""); setSelection(new Set([picked.path])); }}
@@ -997,7 +968,7 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
                           />
                         )}
                       </div>
-                      {!subtitle && <SessionSubagents session={session} hidden={!!selection} onOpen={onOpenSubagent} level={child ? 4 : 3} />}
+                      <SessionSubagents session={session} hidden={!!selection} onOpen={onOpenSubagent} level={child ? 4 : 3} />
                       {open &&
                         kept.map(({ s: copy, version }) =>
                           confirm === copy.path ? (
@@ -1095,27 +1066,15 @@ function WorkspacesView({ hub, tree, treeRead, answered = null, runtimes, active
           {/* The first run's label stands before its rows even when the run is
               empty, so an empty tree reads as two runs — one for each kind of
               folder — and not as a missing column. */}
-          {timeGroups && (() => {
-            let section = "";
-            return flatRows.map(({ session, ws }) => {
-              const bucket = dayBucket(session.lastActiveAt ?? Date.now());
-              const opens = bucket.key !== section;
-              section = bucket.key;
-              return (
-                <Fragment key={session.path}>
-                  {opens && sectionHead(bucket.label)}
-                  {sessionRow(session, ws, ws.auto ? t("session.tasks") : ws.name)}
-                </Fragment>
-              );
-            });
-          })()}
-          {!timeGroups && runOrder.map((group) => renderRun(group))}
+          {runOrder.map((group) => renderRun(group))}
           {!otherRows && shownTree.length === 0 && (tree.length > 0 || treeRead && (!!needle || scope !== "all")) && <TreeEmpty settled={settled && answers(answered, { scope: kernelScope, q: asked })} onRetry={retry} />}
           {tree.length === 0 && !treeRead && <TreeReading onRetry={retry} />}
           {children}
         </div>
       </div>
-      <SessionBatch hub={hub} selection={selection} selected={selected} displayed={displayed} onSelect={setSelection}
+      <SessionBatch hub={hub} selection={selection}
+        selected={selected.map((row) => { const runtimeId = runtimeIdOf(row); return runtimeId === row.runtimeId ? row : { ...row, runtimeId }; })}
+        displayed={displayed} onSelect={setSelection}
         onExit={() => {
           // Back to the picking control, or the list's own way in when folded.
           const entry = document.querySelector<HTMLElement>('[data-action="session.selection"][data-value="start"]');

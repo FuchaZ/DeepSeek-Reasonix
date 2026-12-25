@@ -50,7 +50,6 @@ export function ProjectsHeader({ adder, bothFolded, searching, onToggleBoth, onT
           </button>
         )}
         <span className="projects-spacer" />
-        {rail?.clock}
         <button className="projects-add" data-busy={adder.busy ? "" : undefined} disabled={adder.busy}
           title={t("session.open_project")} aria-label={t("session.open_project")} data-action="workspace.add" onClick={() => adder.add()}>
           <StudioIcon name="plus" />

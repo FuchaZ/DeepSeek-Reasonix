@@ -15,7 +15,7 @@ Model changes, reloads and workspace switches retain the host driver; closing a 
 
 The canonical embedded manifest is internal/platform/computer/cua-driver.lock.json. Go, Electron readiness and artifact installation read that contract; the packaged shell receives the same file as a resource.
 
-Reasonix Studio packages the maintained Rust CUA Driver 0.59.0 on macOS, Windows and Linux.
+Reasonix Studio packages the maintained Rust CUA Driver 0.82.1 on macOS, Windows and Linux.
 
 The release is marked prerelease upstream; its exact artifact names and SHA-256 digests are fixed in the Electron packaging lock.
 
@@ -59,11 +59,15 @@ Screenshot coordinates are converted from the fitted model image to CUA capture 
 
 A refresh, malformed observation, cancellation or reconnect invalidates old observations.
 
-Text snapshots request only the accessibility tree; screenshots request only the captured image. Either refresh invalidates the previous refs and pixel frame. Image fitting and pixel binding still use the exact returned native capture dimensions.
+Text snapshots request only the accessibility tree; screenshots request only the captured image. Either refresh invalidates the previous refs and pixel frame. Image fitting and pixel binding still use the exact returned capture dimensions.
+
+Screenshot reads bound the driver image to 1400 px on the long edge, inside the model's vision budget and the embedded daemon's frame limit.
 
 All ordinary actions request background delivery.
 
 Each driver generation loads its native tools/list argument contract. A missing delivery_mode is compatible only with the pinned always-background set_value operation; other incompatible operations are refused before dispatch.
+
+Both direct and embedded MCP processes pin the legacy tool surface (`--legacy-mcp`), because the pinned driver otherwise defaults to its packed apps/computer tools.
 
 A refusal never grants a foreground retry.
 
@@ -83,7 +87,7 @@ CUA confirmed+value_readback maps to Reasonix confirmed; window-change-only, par
 
 An unverified step is recorded and the batch continues with the effect shown to the model; a partial or suspected-noop step is recorded and then stops the batch for fresh inspection.
 
-The pinned macOS set_value result uses path=ax. The adapter retains that field and maps its route to accessibility without adopting the legacy verified flag or inventing value_readback evidence.
+Native macOS single-line text set_value uses CUA's keystroke path (synthetic_events), with AXValue as fallback; other fields use AXValue. CUA's optional committed verdict does not replace the evidence mapping above.
 
 CUA does not provide the former helper's structured modal identity; Reasonix never invents that identity from a title or summary.
 

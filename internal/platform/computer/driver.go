@@ -55,11 +55,12 @@ func NewDriver(path string, environment []string) *Driver {
 	if runtime.GOOS == "darwin" {
 		args = append(args, "--direct")
 	}
+	args = append(args, "--legacy-mcp")
 	return &Driver{path: path, env: append([]string(nil), environment...), args: args}
 }
 
 func NewEmbeddedDriver(path, socket, abortSocket string, environment []string) *Driver {
-	h := &Driver{path: path, env: append([]string(nil), environment...), abortSocket: abortSocket, args: []string{"mcp", "--embedded", "--socket", socket, "--host-bundle-id", pinnedContract.Bundle}}
+	h := &Driver{path: path, env: append([]string(nil), environment...), abortSocket: abortSocket, args: []string{"mcp", "--embedded", "--socket", socket, "--host-bundle-id", pinnedContract.Bundle, "--legacy-mcp"}}
 	if !filepath.IsAbs(socket) || !filepath.IsAbs(abortSocket) || filepath.Dir(socket) != filepath.Dir(abortSocket) {
 		h.unavailable = fail(CodeUnavailable, "embedded CUA requires its private interruption endpoint")
 	}

@@ -68,6 +68,7 @@ import { useSessionSwitch } from "./sessionswitch";
 import { singleFlight } from "./singleflight";
 import { useTreeRead } from "./useTreeRead";
 import { useClosePanes } from "./useClosePanes";
+import { usePaneCleanup } from "./usePaneCleanup";
 import { useSessionArchive } from "./useSessionArchive";
 import { useOpenSubagent } from "./useOpenSubagent";
 import { useSidebarOpen } from "./sidebaropen";
@@ -152,6 +153,7 @@ export function App({ hub }: { hub: HubPort }) {
   const reportsRef = useRef<Record<string, PaneReport>>({});
   const runsRef = useRef(runs);
   runsRef.current = runs;
+  const forgetClosedPanes = usePaneCleanup({ runtimes, reportsRef, setRuns, setRuntimes, setActive });
 
   const fail = useCallback((e: unknown) => {
     const shown = reason(e);
@@ -350,11 +352,11 @@ export function App({ hub }: { hub: HubPort }) {
   const openPaneRef = useRef(openPane);
   openPaneRef.current = openPane;
 
-  const closePanes = useClosePanes(hub, reloadPanes);
+  const closePanes = useClosePanes(hub, reloadPanes, forgetClosedPanes);
 
   const openPeerSession = useCallback((path: string) => void openPane({ sessionPath: path }).catch(fail), [openPane, fail]);
 
-  const openFromSidebar = useSidebarOpen<PaneView>(runtimes, openPane, setActive, setViewRequests, "flow");
+  const openFromSidebar = useSidebarOpen<PaneView>(runtimes, openPane, focusPane, setViewRequests, "flow");
   const adder = useAddWorkspace(hub, reloadTree, fail, useCallback((workspace) => openPaneRef.current({ root: workspace.root }).then(() => undefined), []));
   const { focusFor, openProject, openSettings, openFeedback, openSessionFor } = usePaneCallbacks({
     focusPane, setRail, addFolder: () => adder.add(), showPrefs, setFeedback, runtimes, openPane, fail,

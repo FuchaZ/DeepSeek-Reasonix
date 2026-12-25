@@ -21,7 +21,7 @@ function draw(workspaces = tree(), session = A, moveSessionTo = vi.fn(async () =
   const add = vi.fn();
   workspaces[0].sessions = [session];
   render(<RailSearch><Workspaces
-    hub={{ moveSessionTo } as never} tree={workspaces} treeRead runtimes={[]} active="" folded={new Set()} onFold={() => {}} reload={reload}
+    hub={{ moveSessionTo } as never} tree={workspaces} treeRead runtimes={session.runtimeId ? [{ id: session.runtimeId, base: "", root: "/a", name: "alpha-project", sessionPath: session.path }] : []} active="" folded={new Set()} onFold={() => {}} reload={reload}
     onOpen={vi.fn().mockResolvedValue(undefined)} onFocus={() => {}} onClose={vi.fn().mockResolvedValue(undefined)}
     liveIds={() => []} runs={{}} scope="all" onArchive={vi.fn()} onRename={() => {}} onError={onError}
     adder={{ add, close: () => {}, at: null } as never}

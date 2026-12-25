@@ -59,9 +59,10 @@ it("hides runs while the batch selection owns the row", async () => {
 
 it("indents a dispatched conversation under the row that opened it", () => {
   const child: TreeSession = { path: "/sessions/child.jsonl", name: "child", title: "Child", dispatchedFrom: parent.path };
+  const sibling: TreeSession = { path: "/sessions/sibling.jsonl", name: "sibling", title: "Sibling" };
   const props = {
     hub: {} as never,
-    tree: [{ root: "/w", name: "Project", sessions: [parent, child] }] as TreeWorkspace[],
+    tree: [{ root: "/w", name: "Project", sessions: [parent, child, sibling] }] as TreeWorkspace[],
     treeRead: true, runtimes: [] as never, active: "", folded: new Set<string>(), onFold: vi.fn(),
     reload: vi.fn().mockResolvedValue(undefined), onOpen: vi.fn().mockResolvedValue(undefined),
     onFocus: vi.fn(), onClose: vi.fn().mockResolvedValue(undefined), liveIds: () => [], runs: {},
@@ -70,8 +71,13 @@ it("indents a dispatched conversation under the row that opened it", () => {
   render(<RailSearch><Workspaces {...props} /></RailSearch>);
   const parentRow = screen.getByRole("treeitem", { name: "Parent" });
   const childRow = screen.getByRole("treeitem", { name: "Child" });
+  const siblingRow = screen.getByRole("treeitem", { name: "Sibling" });
   expect(parentRow.getAttribute("aria-level")).toBe("2");
   expect(childRow.getAttribute("aria-level")).toBe("3");
   expect(childRow.classList.contains("sesschild")).toBe(true);
+  expect(childRow.closest(".sesskids")).toBeTruthy();
+  expect(siblingRow.getAttribute("aria-level")).toBe("2");
+  expect(siblingRow.closest(".sesskids")).toBeNull();
   expect(parentRow.compareDocumentPosition(childRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(childRow.closest(".sesskids")!.compareDocumentPosition(siblingRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
