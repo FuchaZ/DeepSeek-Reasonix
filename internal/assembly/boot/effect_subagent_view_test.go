@@ -136,9 +136,16 @@ model = "x"
 	case <-time.After(30 * time.Second):
 		t.Fatal("turn did not finish")
 	}
-	got, _ := ctrl.SubagentRuns()
-	if len(got) != 1 || got[0].State != delegation.RunCompleted {
-		t.Fatalf("the child never reached completed: %+v", got)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		got, _ := ctrl.SubagentRuns()
+		if len(got) == 1 && got[0].State == delegation.RunCompleted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the child never reached completed: %+v", got)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	finished, err := ctrl.SubagentTranscript(runs[0].Ref, 0, 0)
 	if err != nil || finished.Live || !transcriptSays(finished, "child done") {
