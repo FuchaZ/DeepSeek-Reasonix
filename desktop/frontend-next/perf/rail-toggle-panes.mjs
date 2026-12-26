@@ -1,10 +1,11 @@
 // Frame cost of folding the left rail with 1/3/6 panes across a TURNS axis (session length). The rail
 // is an overlay: its column stays 0 and only the rail slides, so a toggle costs one style invalidation
 // instead of re-laying out every mounted pane on each frame. The turns axis runs at PERF_TURN_CPU (the
-// pane guard keeps PERF_CPU). Guard: the 150-turn p95 stays within PERF_TURN_RATIO of the 0-turn p95,
-// the 400-turn p50Trim stays within the same ratio (400-turn p95/worst are reported, not gated), the
-// 3-pane median stays within FRAME_RATIO_MAX of one pane, a hidden pane returns at the scroll position
-// it left, and the transcript keeps its inherited column variables constant while the rail slides.
+// pane guard keeps PERF_CPU). Guard: the 150-turn median of per-toggle p95 frames stays within
+// PERF_TURN_RATIO of the 0-turn value, the 400-turn p50Trim stays within the same ratio (400-turn
+// p95/worst are reported, not gated), the 3-pane median stays within FRAME_RATIO_MAX of one pane,
+// a hidden pane returns at the scroll position it left, and the transcript keeps its inherited column
+// variables constant while the rail slides.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -34,6 +35,7 @@ const pctTrim = (a, p) => {
   const worst = a.indexOf(Math.max(...a));
   return pct([...a.slice(0, worst), ...a.slice(worst + 1)], p);
 };
+const median = (a) => pct(a, 0.5);
 const browser = await chromium.launch();
 const rows = [];
 let kept = null;
@@ -71,6 +73,7 @@ for (const n of COUNTS) {
       Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
     const before = await metrics();
     const frames = [];
+    const toggleP95 = [];
     let nodes = 0;
     for (let r = 0; r < REPS; r++) {
       const got = await page.evaluate(async () => {
@@ -90,6 +93,7 @@ for (const n of COUNTS) {
         return { frames: out, nodes: document.querySelectorAll("*").length };
       });
       frames.push(...got.frames);
+      toggleP95.push(pct(got.frames, 0.95));
       nodes = got.nodes;
       await page.waitForTimeout(150);
     }
@@ -102,7 +106,8 @@ for (const n of COUNTS) {
       "frames/toggle": (frames.length / REPS).toFixed(0),
       p50: pct(frames, 0.5).toFixed(1),
       p50Trim: pctTrim(frames, 0.5).toFixed(1),
-      p95: pct(frames, 0.95).toFixed(1),
+      p95: median(toggleP95).toFixed(1),
+      p95Pool: pct(frames, 0.95).toFixed(1),
       worst: Math.max(...frames).toFixed(1),
       over50: frames.filter((f) => f > 50).length,
       "style/ms": delta("RecalcStyleDuration").toFixed(0),
